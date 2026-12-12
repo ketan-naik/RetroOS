@@ -375,6 +375,55 @@ def advanced(instagram):
         shell('cmd','alarm','set-timezone',original_zone)
         if auto_zone=='null':shell('settings','delete','global','auto_time_zone')
         else:shell('settings','put','global','auto_time_zone',auto_zone)
+    # Wall-clock jumps on the disposable emulator. Monotonic time must still govern
+    # the cooldown; never use device time to drive the test's own timeout.
+    original_seconds=int(shell('date','+%s').strip())
+    start=time.monotonic()
+    auto_time=shell('settings','get','global','auto_time').strip()
+    def set_wall(seconds):
+        result=shell('cmd','alarm','set-time',str(seconds*1000))
+        observed=int(shell('date','+%s').strip())
+        assert abs(observed-seconds)<10,(result,observed,seconds)
+    try:
+        shell('settings','put','global','auto_time','0')
+        for offset,label in [(2*86400,'forward'),(-86400,'backward')]:
+            set_wall(original_seconds+int(time.monotonic()-start)+offset)
+            shell('input','keyevent','KEYCODE_HOME');wait_top(core)
+            wait_text('Strict commitment active')
+            assert any('Cooldown:' in (n.get('text') or '') for n in dump().iter('node'))
+            launch(ig);wait_top(core)
+            log('PASS | Advanced: verified wall-clock jump '+label+' preserves commitment and cooldown')
+    finally:
+        set_wall(original_seconds+int(time.monotonic()-start))
+        if auto_time=='null':shell('settings','delete','global','auto_time')
+        else:shell('settings','put','global','auto_time',auto_time)
+    # Simulate unexpected process termination, not the owner intentionally disabling
+    # accessibility. run-as is available only for these debug APKs, on this emulator.
+    # Android retains ownership of service restart; do not re-enable it in the test.
+    old_pid=shell('pidof',guard).strip()
+    assert re.fullmatch(r'\d+',old_pid),old_pid
+    shell('run-as',guard,'kill','-9',old_pid)
+    end=time.monotonic()+90
+    new_pid=''
+    while time.monotonic()<end:
+        new_pid=adb('shell','pidof',guard,check=False).strip()
+        if re.fullmatch(r'\d+',new_pid) and new_pid!=old_pid:break
+        time.sleep(1)
+    else:raise AssertionError('Android did not restart Guard process after unexpected termination')
+    assert guard+'/.GuardService' in shell('settings','get','secure','enabled_accessibility_services')
+    time.sleep(5)
+    launch(ig);wait_top(core,timeout=25)
+    launch(wa);wait_top(wa)
+    shell('input','keyevent','KEYCODE_HOME');wait_top(core)
+    log('PASS | Advanced: Guard process automatically recovers and preserves essential app access')
+    # The debug-only measurement captures local QA evidence, not app telemetry.
+    # Record observations; do not impose hardware-independent performance thresholds.
+    for pkg in [core,guard]:
+        (out/(pkg+'-memory.txt')).write_text(shell('dumpsys','meminfo',pkg))
+        (out/(pkg+'-frames.txt')).write_text(shell('dumpsys','gfxinfo',pkg))
+    (out/'cpu-snapshot.txt').write_text(shell('dumpsys','cpuinfo'))
+    (out/'battery-snapshot.txt').write_text(shell('dumpsys','battery'))
+    log('EVIDENCE | Captured emulator memory, frame, CPU and battery diagnostics')
     log('COMPLETE | Advanced security scenarios passed')
 
 try:
