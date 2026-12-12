@@ -31,8 +31,12 @@ def current():
     return '\n'.join(lines)
 def wait_top(pkg,timeout=15):
     end=time.monotonic()+timeout
+    stable_since=None
     while time.monotonic()<end:
-        if re.search(r'\b'+re.escape(pkg)+r'/',current()):return
+        if re.search(r'\b'+re.escape(pkg)+r'/',current()):
+            if stable_since is None:stable_since=time.monotonic()
+            if time.monotonic()-stable_since>=1.2:return
+        else:stable_since=None
         time.sleep(.4)
     raise AssertionError('Expected foreground '+pkg+'; observed '+current())
 def launch(pkg,cls='.FixtureActivity'):
@@ -43,18 +47,29 @@ def dump():
     xml=shell('cat','/sdcard/retroqa.xml')
     return ET.fromstring(xml)
 def find_text(name):
-    return next((n for n in dump().iter('node') if n.get('text')==name),None)
+    expected=' '.join(name.split()).casefold()
+    return next((n for n in dump().iter('node') if ' '.join((n.get('text') or '').split()).casefold()==expected),None)
+def dialog_button(resource_id):
+    return next((n for n in dump().iter('node') if n.get('resource-id')=='android:id/'+resource_id),None)
+def tap_node(node,long=False):
+    a,b,c,d=map(int,re.findall(r'\d+',node.get('bounds')))
+    x,y=str((a+c)//2),str((b+d)//2)
+    if long:shell('input','swipe',x,y,x,y,'800')
+    else:shell('input','tap',x,y)
+    time.sleep(.45)
+def tap_dialog(resource_id,expected):
+    node=dialog_button(resource_id)
+    assert node is not None,'Missing dialog button '+resource_id
+    assert (node.get('text') or '').strip().casefold()==expected.casefold(),node.attrib
+    assert node.get('enabled')=='true',node.attrib
+    tap_node(node)
 def tap(name,long=False):
     node=find_text(name)
     if node is None:
         shell('input','swipe','500','1600','500','550','300')
         node=find_text(name)
     assert node is not None,'Missing UI element: '+name
-    a,b,c,d=map(int,re.findall(r'\d+',node.get('bounds')))
-    x,y=str((a+c)//2),str((b+d)//2)
-    if long:shell('input','swipe',x,y,x,y,'800')
-    else:shell('input','tap',x,y)
-    time.sleep(.45)
+    tap_node(node,long)
 def check(name,fn):
     fn()
     log('PASS | '+name)
@@ -116,8 +131,9 @@ def main():
         tap('QA Instagram')
         assert find_text('Open QA Instagram intentionally?') is not None
         snapshot('03-session-dialog')
-        tap('Return home')
+        tap_dialog('button2','Return home')
         wait_top(core)
+        assert find_text('Open QA Instagram intentionally?') is None
         log('PASS | Restricted app presents real intentional-access dialog; cancel stays home')
         denied=adb('shell','content','call','--uri','content://com.retroos.launcher.guard','--method','observe','--arg',ig,check=False)
         assert 'denial' in denied.lower() or 'securityexception' in denied.lower() or 'permission' in denied.lower(),denied
@@ -132,7 +148,7 @@ def main():
         tap('QA Instagram');tap('1 min · reserve full time')
         # Wait for the first 15-second progressive delay.
         time.sleep(16)
-        tap('Open');wait_top(ig)
+        tap_dialog('button1','Open');wait_top(ig)
         snapshot('05-authorized-session')
         log('PASS | Authorized session launches after progressive waiting period')
         shell('input','keyevent','3');wait_top(core)
@@ -161,7 +177,9 @@ try:
     main()
 except Exception as e:
     log('FAIL | '+repr(e))
-    try:snapshot('failure')
+    try:
+        snapshot('failure')
+        (out/'failure-ui.xml').write_text(ET.tostring(dump(),encoding='unicode'))
     except Exception:pass
     raise
 finally:
