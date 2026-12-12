@@ -1,0 +1,11 @@
+PASS | qa/OfflineCoreTest.kt | 0 syntax errors
+PASS | qa/SyntaxCheck.kt | 0 syntax errors
+PASS | build.gradle.kts | 0 syntax errors
+PASS | app/build.gradle.kts | 0 syntax errors
+PASS | app/src/main/java/com/retroos/launcher/RetroKeyboard.kt | 0 syntax errors
+PASS | app/src/main/java/com/retroos/launcher/MainActivity.kt | 0 syntax errors
+PASS | app/src/main/java/com/retroos/launcher/RetroTheme.kt | 0 syntax errors
+PASS | app/src/main/java/com/retroos/launcher/OfflineCore.kt | 0 syntax errors
+PASS | app/src/main/java/com/retroos/launcher/LocalTools.kt | 0 syntax errors
+PASS | settings.gradle.kts | 0 syntax errors
+TOTAL | 10 files parsed | 0 syntax errors

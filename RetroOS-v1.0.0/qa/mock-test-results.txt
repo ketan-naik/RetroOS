@@ -1,0 +1,53 @@
+STATIC PASS | XML parsing and input integrity
+STATIC PASS | only usage-stats permission requested; no declared app dependencies
+STATIC PASS | backup disabled; INTERNET removal marker
+STATIC PASS | no obvious keyboard logging or text storage calls
+PASS | Ordinary app launches directly
+PASS | Focus blocks non-allowlisted launch
+PASS | Focus allows allowlisted ordinary app
+PASS | Delay blocks early opening
+PASS | Intention required after delay
+PASS | Delay plus intention opens and counts
+PASS | Cancel does not consume allowance
+PASS | Daily opening limit blocks sixth opening
+PASS | New day resets opening count
+PASS | Usage opt-out ignores Android stats
+PASS | Usage budget blocks at 30 minutes
+PASS | Cooldown blocks immediate reopening and permits expiry
+PASS | Focus expires at deadline
+PASS | Countdown rounding and hour formatting
+PASS | Midnight during delay counts toward new day
+PASS | Budget query failure does not silently allow access
+PASS | Budget rechecked after waiting
+PASS | Wall clock jump cannot prematurely end active focus
+PASS | Clock rollback cannot bypass active cooldown
+PASS | Clock rollback leaves focus unchanged
+PASS | Reboot safely ends focus
+PASS | Focus cancel clears timer
+PASS | Focus allowlist bypasses mindful rules
+PASS | Reboot clears cooldown
+PASS | Clock forward cannot bypass cooldown
+PASS | Usage permission revoked after opt-in blocks
+PASS | Empty usage map blocks
+PASS | Explicit allow fallback permits opening
+PASS | Allow fallback respects opening limit
+PASS | Disabled budget skips unavailable data
+PASS | Failed launch consumes no opening or cooldown
+PASS | No counters when both rules disabled
+PASS | Opening limit rechecked at confirmation
+PASS | Focus started during delay blocks confirmation
+PASS | Inactive activity cannot confirm
+PASS | Duplicate open does not create second dialog
+PASS | Zero delay still requires intention
+PASS | Permission lost during delay blocks
+PASS | Repeated click after dismissal does not launch again
+PASS | Schedule blocks distracting launch
+PASS | Schedule does not block ordinary app by default
+PASS | Allowlist-only schedule blocks ordinary app
+PASS | Allowlisted app exempt from schedule but still mindful
+PASS | Schedule begins while waiting
+PASS | Shared limit across two apps
+PASS | Shared opening limit resets next day
+PASS | Shared usage budget counts marked apps only
+PASS | Shared usage fallback blocks when data unavailable
+TOTAL | 48 pass | 0 fail | 48 executed logic tests

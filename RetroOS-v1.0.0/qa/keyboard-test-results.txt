@@ -1,0 +1,15 @@
+PASS | Basic letters and space
+PASS | Shift applies to next character only
+PASS | Symbols switch and input
+PASS | Delete selected text
+PASS | Unicode codepoint deletion
+PASS | Enter sends editor action
+PASS | Enter sends key events when no action
+PASS | Keyboard switch opens picker
+PASS | Missing input connection safely returns
+PASS | Failed deletion uses key events
+PASS | Failed editor action falls back to enter
+PASS | No-enter-action flag uses key events
+PASS | Switch keyboard without input connection
+PASS | Failed commit preserves shift
+TOTAL | 14 pass | 0 fail | 14 executed keyboard logic tests

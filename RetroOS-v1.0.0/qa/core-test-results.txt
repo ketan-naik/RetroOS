@@ -1,0 +1,34 @@
+PASS | Schedule before start
+PASS | Schedule inclusive start
+PASS | Schedule exclusive end
+PASS | Weekend excluded
+PASS | Overnight Friday to Saturday allowed
+PASS | Overnight Saturday to Sunday excluded
+PASS | Overnight end excluded
+PASS | Sunday to Monday wrap
+PASS | Equal endpoints rejected
+PASS | Invalid day mask rejected
+PASS | Invalid minute rejected
+PASS | Inactive schedule allows all
+PASS | Active schedule allows allowlist
+PASS | Active allow-only blocks ordinary
+PASS | Active distracting-only blocks marked
+PASS | Active distracting-only permits ordinary
+PASS | Disabled shared limit
+PASS | Shared limit boundary
+PASS | Usage totals nonnegative and saturate
+PASS | Timer deadline
+PASS | Stopwatch active and paused
+PASS | Leap month calendar
+PASS | Calendar date ordering
+PASS | Decimal amount exact
+PASS | Reject zero, negative and fractions of cent
+PASS | Reject oversize and invalid amount
+PASS | Money formatting
+PASS | Game horizontal winner
+PASS | Game diagonal winner
+PASS | Game no winner or invalid board
+PASS | Parse valid times
+PASS | Reject invalid times
+PASS | Format midnight and evening
+TOTAL | 33 pass | 0 fail | 33 pure Kotlin tests

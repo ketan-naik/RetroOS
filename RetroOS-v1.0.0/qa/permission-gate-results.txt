@@ -1,0 +1,3 @@
+PASS | exact requested permission allowlist: android.permission.PACKAGE_USAGE_STATS
+Unexpected requested permissions: android.permission.INTERNET
+PASS | unexpected internet permission rejected
