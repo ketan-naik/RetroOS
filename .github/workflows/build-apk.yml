@@ -59,13 +59,13 @@ jobs:
           "$TOOLS/apksigner" verify --verbose "$APK"
           "$TOOLS/aapt" dump permissions "$APK" | tee permissions.txt
           python3 qa/check_apk_permissions.py permissions.txt
-          cp "$APK" RetroOS-v1.0.0-debug.apk
-          sha256sum RetroOS-v1.0.0-debug.apk > SHA256SUMS.txt
+          cp "$APK" RetroOS-v1.0.1-debug.apk
+          sha256sum RetroOS-v1.0.1-debug.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: RetroOS-v1.0.0-APK
+          name: RetroOS-v1.0.1-APK
           path: |
-            RetroOS-v1.0.0-debug.apk
+            RetroOS-v1.0.1-debug.apk
             permissions.txt
             SHA256SUMS.txt
             dependencies.txt

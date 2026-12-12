@@ -26,6 +26,9 @@ internal object OfflineCore {
     fun sumMinutes(values: Collection<Long>): Long = values.fold(0L) { sum, value ->
         val n = value.coerceAtLeast(0L); if (Long.MAX_VALUE - sum < n) Long.MAX_VALUE else sum + n
     }
+    // Refresh on minute boundaries unless the visible focus countdown needs seconds.
+    fun clockRefreshDelay(wallTimeMs: Long, focusRemainingMs: Long): Long =
+        if (focusRemainingMs > 0L) minOf(1000L, focusRemainingMs) else 60_000L - Math.floorMod(wallTimeMs, 60_000L)
     fun remaining(end: Long, now: Long): Long = if (end > now && now >= 0L) end - now else 0L
     fun stopwatch(accumulated: Long, started: Long?, now: Long): Long =
         accumulated.coerceAtLeast(0) + (started?.let { (now - it).coerceAtLeast(0) } ?: 0L)

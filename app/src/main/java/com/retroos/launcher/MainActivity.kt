@@ -50,11 +50,12 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var delayDialog: AlertDialog? = null
     private var lastZen = false
-    private val ticker = object : Runnable { override fun run() { if (!active) return; updateClock(); handler.postDelayed(this, 1000) } }
+    private val ticker = object : Runnable { override fun run() { if (!active) return; updateClock(); scheduleClockTick() } }
+    private fun scheduleClockTick() { handler.removeCallbacks(ticker); if (active) handler.postDelayed(ticker, OfflineCore.clockRefreshDelay(System.currentTimeMillis(), zenRemaining())) }
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); prefs = RetroTheme.prefs(this); tools = LocalTools(this, prefs); migrate(); searchDraft = savedInstanceState?.getString("search", "") ?: ""; calcA = savedInstanceState?.getString("calcA", "") ?: ""; calcB = savedInstanceState?.getString("calcB", "") ?: ""; calcResult = savedInstanceState?.getString("calcResult", "Result: —") ?: "Result: —"; show(savedInstanceState?.getString("page") ?: "home") }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("page", page); outState.putString("search", searchDraft); outState.putString("calcA",calcA); outState.putString("calcB",calcB); outState.putString("calcResult",calcResult); super.onSaveInstanceState(outState) }
     private fun migrate() { if (prefs.getInt("schema", 0) >= 2) return; val edit = prefs.edit().remove("zenWall").remove("zenEnd"); for (k in prefs.all.keys) if (k.startsWith("last_")) edit.remove(k); edit.putInt("schema",2).apply() }
-    override fun onResume() { super.onResume(); active = true; refreshApps(); show(page); handler.removeCallbacks(ticker); handler.post(ticker) }
+    override fun onResume() { super.onResume(); active = true; refreshApps(); show(page) }
     override fun onPause() { active = false; handler.removeCallbacks(ticker); tools.pause(); delayDialog?.dismiss(); super.onPause() }
     override fun onDestroy() { handler.removeCallbacksAndMessages(null); tools.pause(); super.onDestroy() }
     override fun onBackPressed() { if (page != "home") show("home") else if (zenRemaining() <= 0) super.onBackPressed() }
@@ -84,7 +85,7 @@ class MainActivity : Activity() {
         clock = text(root, "", 34f).apply { gravity = Gravity.CENTER; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
         val scroll = ScrollView(this).apply { isFillViewport = true }; root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; scroll.addView(body)
-        setContentView(root); updateClock()
+        setContentView(root); updateClock(); scheduleClockTick()
         if (lastZen && next !in setOf("home", "apps", "settings", "usage")) { text(body, "Launcher focus is active. Return home to access your allowed apps."); row(body, "HOME") { show("home") }; return }
         when (next) { "home" -> home(); "apps" -> drawer(); "settings" -> settings(); "rules" -> rules(); "zen" -> zen(); "usage" -> usage(); "notes" -> notes(); "calc" -> calc(); "schedule" -> schedule(); "tools" -> tools.menu(body, palette) { show(it) }; "tasks", "calendar", "timer", "dial", "expenses", "game", "intentions" -> tools.render(next, body, palette) { show(it) }; else -> home() }
         if (next != "home") row(body, "← HOME") { show("home") }
@@ -268,7 +269,7 @@ class MainActivity : Activity() {
         text(body,"PRIVACY / No ads, network permission, analytics SDKs, keyboard logs or cloud storage. Usage monitoring is optional. Opening counts and cooldown timestamps are stored locally only when their respective rules are enabled for distracting apps.",13f)
         row(body,"ANDROID NOTIFICATION SETTINGS","Use Android to silence nonessential notifications") { try { startActivity(Intent("android.settings.NOTIFICATION_SETTINGS")) } catch (_: Exception) { openSettings(Settings.ACTION_SETTINGS) } }
         row(body,"ANDROID DO NOT DISTURB","Manage exceptions and schedules in Android") { openSettings("android.settings.ZEN_MODE_SETTINGS") }
-        text(body,"v1.0.0 / build candidate · focus and budgets are launcher-only",12f)
+        text(body,"v1.0.1 / build candidate · focus and budgets are launcher-only",12f)
     }
     private fun notes() { text(body,"NOTES",24f); val edit = EditText(this).apply { setText(prefs.getString("note","")); hint="Write a note…"; setTextColor(palette.fg); setHintTextColor(palette.fg); gravity=Gravity.TOP; minLines=7; background=RetroTheme.border(this@MainActivity,palette) }; body.addView(edit); watch(edit) { prefs.edit().putString("note",it).apply() }; text(body,"Autosaved on this device.",12f); row(body,"SAVE") { prefs.edit().putString("note",edit.text.toString()).apply(); toast("Saved locally") }; row(body,"CLEAR NOTE") { edit.setText(""); prefs.edit().remove("note").apply() } }
     private fun calc() { text(body,"CALCULATOR",24f); val a = EditText(this); val b = EditText(this); for (v in listOf(a,b)) { v.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED; v.setTextColor(palette.fg); v.setHintTextColor(palette.fg); v.hint=if(v===a) "First number" else "Second number"; body.addView(v) }; a.setText(calcA); b.setText(calcB); watch(a) { calcA = it }; watch(b) { calcB = it }; val result=text(body,calcResult,24f); for (op in listOf("+","−","×","÷")) row(body,op) { val x=a.text.toString().toDoubleOrNull(); val y=b.text.toString().toDoubleOrNull(); result.text=if(x==null || y==null || (op=="÷" && y==0.0)) "Invalid input" else "Result: ${when(op){"+"->x+y;"−"->x-y;"×"->x*y;else->x/y}}"; calcResult = result.text.toString() } }

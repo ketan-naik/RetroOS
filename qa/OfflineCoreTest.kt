@@ -39,6 +39,10 @@ fun main() {
     test("Parse valid times") { OfflineCore.parseClock("9:05")==545 && OfflineCore.parseClock("23:59")==1439 && OfflineCore.parseClock("00:00")==0 }
     test("Reject invalid times") { listOf("24:00","12:60","9:5","noon", "-1:00").all { OfflineCore.parseClock(it)==null } }
     test("Format midnight and evening") { OfflineCore.minuteLabel(0)=="00:00" && OfflineCore.minuteLabel(1320)=="22:00" }
+    test("Idle clock refreshes on next minute") { OfflineCore.clockRefreshDelay(61_000L,0L)==59_000L }
+    test("Minute boundary waits one minute") { OfflineCore.clockRefreshDelay(60_000L,0L)==60_000L }
+    test("Focus refreshes every second") { OfflineCore.clockRefreshDelay(61_000L,20_000L)==1000L }
+    test("Focus expires promptly") { OfflineCore.clockRefreshDelay(61_000L,125L)==125L }
     println("TOTAL | $passed pass | $failed fail | ${passed+failed} pure Kotlin tests")
     if(failed>0) kotlin.system.exitProcess(1)
 }
