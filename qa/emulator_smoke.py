@@ -228,7 +228,12 @@ def main():
         log('PASS | Android settings remains accessible with Guard enabled')
         shell('input','keyevent','KEYCODE_HOME');wait_top(core);wait_text('⌃  All apps')
         # Verify home-to-Guard notification gesture on a real emulator, not a mock.
-        shell('input','swipe','540','1250','540','1720','250')
+        # Use the centered clock area rather than hard-coded content/scroll coordinates.
+        clock=next((n for n in dump().iter('node') if n.get('content-desc')=='Clock and alarms'),None)
+        assert clock is not None,'Clock gesture start not visible'
+        a,b,c,d=map(int,re.findall(r'\d+',clock.get('bounds')))
+        x,y=(a+c)//2,(b+d)//2
+        shell('input','swipe',str(x),str(y),str(x),str(y+500),'300')
         end=time.monotonic()+10
         shade=False
         while time.monotonic()<end:
@@ -236,6 +241,8 @@ def main():
             shade=any(n.get('package')=='com.android.systemui' and any(x in (n.get('resource-id') or '') for x in ('notification_stack_scroller','quick_qs_panel','qs_panel','notification_panel')) for n in tree.iter('node'))
             if shade:break
             time.sleep(.5)
+        if not shade:
+            log('SHADE WINDOWS | '+shell('dumpsys','window','windows')[-10000:])
         assert shade,'Notification shade did not open after home swipe'
         snapshot('07-notification-gesture')
         shell('input','keyevent','KEYCODE_BACK')
@@ -266,6 +273,66 @@ def main():
         shell('input','keyevent','3');wait_top(core)
         snapshot('06-final-home')
         log('COMPLETE | Android emulator acceptance scenarios passed')
+        # Stress cases are deliberately gated by successful completion of every acceptance case.
+        advanced(instagram)
+
+def advanced(instagram):
+    log('BEGIN | Advanced security scenarios (acceptance gate passed)')
+    # Fresh commitment for expiry case, exclusively on this disposable QA emulator.
+    # This is test setup, not a supported user bypass or a production feature.
+    assert shell('getprop','ro.kernel.qemu').strip()=='1' or shell('getprop','ro.boot.qemu').strip()=='1'
+    shell('settings','delete','secure','enabled_accessibility_services')
+    shell('settings','put','secure','accessibility_enabled','0')
+    assert 'Success' in shell('pm','clear',core)
+    assert 'Success' in shell('cmd','package','set-home-activity',core+'/.MainActivity')
+    launch(core,'.MainActivity');wait_top(core);wait_text('Phone')
+    tap('+ Add app');tap('QA Instagram')
+    tap('Settings');tap('HOME CUSTOMIZATION');tap('Show detox statistics: OFF');tap('PREVIEW HOME')
+    wait_text('Strict commitment active')
+    shell('settings','put','secure','enabled_accessibility_services',guard+'/.GuardService')
+    shell('settings','put','secure','accessibility_enabled','1')
+    time.sleep(4)
+    tap('QA Instagram');tap('1 min · reserve full time')
+    time.sleep(16)
+    tap_dialog('button1','Open');wait_top(ig)
+    # Do not send any input or leave the fixture. Guard must end the session itself.
+    wait_top(core,timeout=85)
+    wait_text('Strict commitment active')
+    assert any('Cooldown:' in (n.get('text') or '') for n in dump().iter('node'))
+    snapshot('08-expired-session')
+    log('PASS | Advanced: real one-minute session expiry returns home without user input')
+    launch(ig);wait_top(core)
+    log('PASS | Advanced: direct reopening blocked after session expiry')
+    # Visual changes must not erase the active ledger.
+    tap('Settings');tap('HOME CUSTOMIZATION');tap('Layout: Minimal Grid');tap('Minimal Text');tap('PREVIEW HOME')
+    assert any('Cooldown:' in (n.get('text') or '') for n in dump().iter('node'))
+    launch(ig);wait_top(core)
+    log('PASS | Advanced: layout switch preserves active cooldown')
+    tap('Settings');tap('STRICT COMMITMENT');tap_dialog('button1','Request disable')
+    tap('STRICT COMMITMENT')
+    assert any('hours remain' in (n.get('text') or '') for n in dump().iter('node'))
+    tap_dialog('button2','Close');shell('input','keyevent','KEYCODE_HOME');wait_top(core)
+    launch(ig);wait_top(core)
+    log('PASS | Advanced: request to disable does not immediately relax restrictions')
+    # Real reboot: don't clear or rewrite the ledger. Android must restart Guard itself.
+    adb('reboot')
+    adb('wait-for-device')
+    end=time.monotonic()+150
+    while time.monotonic()<end:
+        if adb('shell','getprop','sys.boot_completed',check=False).strip()=='1':break
+        time.sleep(2)
+    else:raise AssertionError('Emulator did not complete reboot')
+    shell('input','keyevent','KEYCODE_WAKEUP');shell('wm','dismiss-keyguard')
+    shell('input','keyevent','82');shell('input','keyevent','KEYCODE_HOME')
+    wait_top(core,timeout=30);wait_text('Strict commitment active')
+    assert any('Cooldown:' in (n.get('text') or '') for n in dump().iter('node'))
+    assert 'com.retroos.guard/.GuardService' in shell('settings','get','secure','enabled_accessibility_services')
+    time.sleep(5)
+    launch(ig);wait_top(core,timeout=25)
+    snapshot('09-reboot-cooldown')
+    log('PASS | Advanced: cooldown persists through reboot and Guard blocks direct reopening')
+    log('COMPLETE | Advanced security scenarios passed')
+
 try:
     report.write_text('')
     main()

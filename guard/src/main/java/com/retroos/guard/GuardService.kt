@@ -23,7 +23,13 @@ class GuardService : AccessibilityService() {
     private var gestureRegistered=false
     private val gestureReceiver=object:BroadcastReceiver() {
         override fun onReceive(context:Context?,intent:Intent?) {
-            if(intent?.action!="com.retroos.guard.HOME_GESTURE" || observed!="com.retroos.launcher") return
+            if(intent?.action!="com.retroos.guard.HOME_GESTURE") return
+            // Registration requires the signature permission. Core sends only from a
+            // focused, resumed home Activity after a real gesture; window events may
+            // lag or report an overlay, so don't use the enforcement cache as UI focus.
+            val power=getSystemService(PowerManager::class.java)
+            val keyguard=getSystemService(KeyguardManager::class.java)
+            if(power?.isInteractive!=true || keyguard?.isKeyguardLocked!=false) return
             when(intent.getStringExtra("action")) {
                 "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
                 "lock" -> performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)

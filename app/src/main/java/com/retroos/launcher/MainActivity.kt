@@ -95,10 +95,10 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(e)
     }
     private fun requestHomeAction(action:String) {
-        if(!active || !redesignedHome() || (action=="lock" && !prefs.getBoolean("homeDoubleLock",false))) return
+        if(!active || !hasWindowFocus() || !redesignedHome() || action !in setOf("notifications","lock") || (action=="lock" && !prefs.getBoolean("homeDoubleLock",false))) return
         val enabled=try { Settings.Secure.getString(contentResolver,Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().split(':').any { ComponentName.unflattenFromString(it)?.packageName=="com.retroos.guard" } } catch (_:Exception) { false }
         if(!enabled) { toast(if(action=="notifications") "Swipe down from the Android status bar, or enable Guard." else "Double-tap lock requires enabled Guard."); return }
-        sendBroadcast(Intent("com.retroos.guard.HOME_GESTURE").setPackage("com.retroos.guard").putExtra("action",action),"com.retroos.launcher.permission.GUARD_BRIDGE")
+        sendBroadcast(Intent("com.retroos.guard.HOME_GESTURE").setPackage("com.retroos.guard").addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra("action",action),"com.retroos.launcher.permission.GUARD_BRIDGE")
     }
     private val ticker = object : Runnable { override fun run() { if (!active) return; updateClock(); scheduleClockTick() } }
     private fun scheduleClockTick() { handler.removeCallbacks(ticker); if (active) handler.postDelayed(ticker, OfflineCore.clockRefreshDelay(System.currentTimeMillis(), zenRemaining())) }
