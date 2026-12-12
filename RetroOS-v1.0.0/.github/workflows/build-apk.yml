@@ -1,0 +1,54 @@
+name: Build RetroOS APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Run JVM mock regressions
+        run: |
+          set -euo pipefail
+          if ! command -v kotlinc >/dev/null; then
+            curl -fL https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip -o "$RUNNER_TEMP/kotlin.zip"
+            unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
+            export PATH="$RUNNER_TEMP/kotlin/kotlinc/bin:$PATH"
+          fi
+          python3 qa/run_mock_tests.py .
+          python3 qa/run_keyboard_mock_tests.py .
+          python3 qa/run_core_tests.py .
+      - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath > dependencies.txt
+      - name: Verify signature and APK permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          "$TOOLS/apksigner" verify --verbose "$APK"
+          "$TOOLS/aapt" dump permissions "$APK" | tee permissions.txt
+          python3 qa/check_apk_permissions.py permissions.txt
+          cp "$APK" RetroOS-v1.0.0-debug.apk
+          sha256sum RetroOS-v1.0.0-debug.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RetroOS-v1.0.0-APK
+          path: |
+            RetroOS-v1.0.0-debug.apk
+            permissions.txt
+            SHA256SUMS.txt
+            dependencies.txt
+            app/build/reports/lint-results-debug.html
