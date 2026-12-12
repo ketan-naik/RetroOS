@@ -86,6 +86,42 @@ fun main() {
     check(!other.observe(ig).block)
     check(store.enable())
     check(other.observe(ig).block)
+    // A cooldown stays active even if the boot token changes, and a new boot
+    // cannot credit its wall time. Run with a deterministic future boundary.
+    val rebootCtx=Context()
+    val rebootPrefs=rebootCtx.getSharedPreferences("commitment_v1",Context.MODE_PRIVATE)
+    rebootPrefs.edit().putLong("boundary",StrictPolicy.DAY).commit()
+    var rebootBoot="boot:A"
+    SystemClock.elapsed=1000L
+    val rebootStore=CommitmentStore(rebootCtx){rebootBoot}
+    check(rebootStore.reserve(ig,min)!=null)
+    check(!rebootStore.observe(ig).block)
+    rebootStore.finishOnReturn()
+    val beforeReboot=rebootStore.state()
+    rebootBoot="boot:B";SystemClock.elapsed=50L
+    val afterReboot=rebootStore.state()
+    check(afterReboot.now==beforeReboot.now)
+    check(afterReboot.cooldown==beforeReboot.cooldown)
+    check(afterReboot.spent==min)
+    check(rebootStore.reserve(ig,min)==null)
+    advance(StrictPolicy.COOLDOWN-1)
+    check(rebootStore.reserve(ig,min)==null)
+    advance(1)
+    check(rebootStore.reserve(ig,min)!=null)
+    // Five one-minute sessions consume the session count even with budget left.
+    val capCtx=Context()
+    capCtx.getSharedPreferences("commitment_v1",Context.MODE_PRIVATE).edit().putLong("boundary",StrictPolicy.DAY).commit()
+    val cap=CommitmentStore(capCtx){"stable"}
+    repeat(5) {
+        check(cap.reserve(ig,min)!=null)
+        check(!cap.observe(ig).block)
+        cap.finishOnReturn()
+        advance(StrictPolicy.COOLDOWN)
+    }
+    check(cap.state().count==5)
+    check(cap.state().spent==5*min)
+    check(cap.reserve(ig,min)==null)
+    println("PASS | 21 additional reboot and session-count ledger assertions")
     println("PASS | 34 strict ledger and Guard bridge decision assertions (mock storage/clock)")
 }
 '''

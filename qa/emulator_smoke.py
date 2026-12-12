@@ -253,7 +253,12 @@ def main():
         assert blank is not None,'No blank home gesture area'
         a,b,c,d=map(int,re.findall(r'\d+',blank.get('bounds')))
         x,y=(a+c)//2,(b+d)//2
-        shell(f'input tap {x} {y}; input tap {x} {y}')
+        # cmd input executes in the system input service rather than launching
+        # two Java input clients. Explicit gap respects GestureDetector's minimum
+        # inter-tap interval while remaining inside the double-tap timeout.
+        assert b<d and a<c,blank.attrib
+        log('DOUBLE TAP TARGET | '+str(blank.attrib))
+        shell(f'cmd input tap {x} {y}; sleep 0.08; cmd input tap {x} {y}')
         end=time.monotonic()+10
         locked=False
         while time.monotonic()<end:
@@ -261,6 +266,9 @@ def main():
             if re.search(r'mWakefulness=(Asleep|Dozing)',power) or 'mInteractive=false' in power:
                 locked=True;break
             time.sleep(.5)
+        if not locked:
+            log('LOCK POWER | '+shell('dumpsys','power')[-12000:])
+            log('LOCK WINDOW | '+shell('dumpsys','window','windows')[-10000:])
         assert locked,'Opt-in double-tap lock did not turn screen off'
         log('PASS | Opt-in double-tap home gesture locks the emulator screen')
         shell('input','keyevent','KEYCODE_WAKEUP');shell('wm','dismiss-keyguard')
@@ -331,6 +339,42 @@ def advanced(instagram):
     launch(ig);wait_top(core,timeout=25)
     snapshot('09-reboot-cooldown')
     log('PASS | Advanced: cooldown persists through reboot and Guard blocks direct reopening')
+    # Verify an ordinary alternate launcher remains usable without allowing the
+    # restricted fixture to stay in the foreground. Restore the original home.
+    candidates=shell('cmd','package','query-activities','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.HOME')
+    alternatives=[line.strip() for line in candidates.splitlines() if re.fullmatch(r'[\w.]+/[\w.$]+',line.strip()) and not line.strip().startswith(core+'/')]
+    assert alternatives,'No alternate home launcher available on emulator'
+    alternate=alternatives[0]
+    alternate_pkg=alternate.split('/')[0]
+    try:
+        assert 'Success' in shell('cmd','package','set-home-activity',alternate)
+        shell('input','keyevent','KEYCODE_HOME');wait_top(alternate_pkg,timeout=30)
+        launch(ig);wait_top(alternate_pkg,timeout=25)
+        log('PASS | Advanced: Guard blocks restricted fixture with another default launcher')
+    finally:
+        assert 'Success' in shell('cmd','package','set-home-activity',core+'/.MainActivity')
+        shell('input','keyevent','KEYCODE_HOME');wait_top(core,timeout=30)
+    # Time-zone change must be applied and verified; restore in finally.
+    original_zone=shell('getprop','persist.sys.timezone').strip()
+    assert original_zone,'Cannot establish original emulator time zone'
+    new_zone='Pacific/Honolulu' if original_zone!='Pacific/Honolulu' else 'Asia/Tokyo'
+    auto_zone=shell('settings','get','global','auto_time_zone').strip()
+    try:
+        shell('settings','put','global','auto_time_zone','0')
+        shell('cmd','alarm','set-timezone',new_zone)
+        end=time.monotonic()+10
+        while time.monotonic()<end:
+            if shell('getprop','persist.sys.timezone').strip()==new_zone:break
+            time.sleep(.5)
+        else:raise AssertionError('Emulator time zone did not change')
+        shell('input','keyevent','KEYCODE_HOME');wait_top(core)
+        assert any('Cooldown:' in (n.get('text') or '') for n in dump().iter('node'))
+        launch(ig);wait_top(core)
+        log('PASS | Advanced: actual time zone change preserves cooldown')
+    finally:
+        shell('cmd','alarm','set-timezone',original_zone)
+        if auto_zone=='null':shell('settings','delete','global','auto_time_zone')
+        else:shell('settings','put','global','auto_time_zone',auto_zone)
     log('COMPLETE | Advanced security scenarios passed')
 
 try:
