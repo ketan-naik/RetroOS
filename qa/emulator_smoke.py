@@ -141,6 +141,8 @@ def main():
         wait_top(core)
         wait_text('Phone')
         wait_text('⌃  All apps')
+        assert sum(normalize(n.get('text'))==normalize('+ Add app') for n in dump().iter('node'))==4
+        assert find_text('Strict commitment active') is None
         snapshot('01-home')
         log('PASS | Real Android home activity and strict home screen')
         tap('+ Add app')
@@ -174,7 +176,7 @@ def main():
         tap_dialog('button1','Save');wait_text('QA WhatsApp')
         log('PASS | Shortcut rename and reorder retain package identity')
         shell('input','swipe','540','1500','540','1000','250')
-        wait_text('QA WhatsApp'); assert find_text('⌃  All apps') is None
+        wait_text('Search apps'); assert find_text('⌃  All apps') is None
         shell('input','keyevent','4');wait_text('⌃  All apps')
         log('PASS | Swipe up opens app drawer; back returns home')
         log('PASS | Custom slot immediately replaceable through real UI')
@@ -219,6 +221,38 @@ def main():
         log('PASS | Guard leaves WhatsApp fixture unrestricted')
         shell('am','start','-a','android.settings.SETTINGS');wait_top('com.android.settings')
         log('PASS | Android settings remains accessible with Guard enabled')
+        shell('input','keyevent','KEYCODE_HOME');wait_top(core);wait_text('⌃  All apps')
+        # Verify home-to-Guard notification gesture on a real emulator, not a mock.
+        shell('input','swipe','540','1250','540','1720','250')
+        end=time.monotonic()+10
+        shade=False
+        while time.monotonic()<end:
+            tree=dump()
+            shade=any(n.get('package')=='com.android.systemui' and any(x in (n.get('resource-id') or '') for x in ('notification_stack_scroller','quick_qs_panel','qs_panel','notification_panel')) for n in tree.iter('node'))
+            if shade:break
+            time.sleep(.5)
+        assert shade,'Notification shade did not open after home swipe'
+        snapshot('07-notification-gesture')
+        shell('input','keyevent','KEYCODE_BACK')
+        shell('input','keyevent','KEYCODE_HOME');wait_top(core)
+        log('PASS | Guard-assisted swipe down opens Android notification shade')
+        tap('Settings');tap('HOME CUSTOMIZATION');tap('Double-tap lock: OFF');tap('PREVIEW HOME')
+        blank=next((n for n in dump().iter('node') if n.get('content-desc')=='Home customization area'),None)
+        assert blank is not None,'No blank home gesture area'
+        a,b,c,d=map(int,re.findall(r'\d+',blank.get('bounds')))
+        x,y=(a+c)//2,(b+d)//2
+        shell(f'input tap {x} {y}; input tap {x} {y}')
+        end=time.monotonic()+10
+        locked=False
+        while time.monotonic()<end:
+            power=shell('dumpsys','power')
+            if re.search(r'mWakefulness=(Asleep|Dozing)',power) or 'mInteractive=false' in power:
+                locked=True;break
+            time.sleep(.5)
+        assert locked,'Opt-in double-tap lock did not turn screen off'
+        log('PASS | Opt-in double-tap home gesture locks the emulator screen')
+        shell('input','keyevent','KEYCODE_WAKEUP');shell('wm','dismiss-keyguard')
+        shell('input','keyevent','KEYCODE_HOME');wait_top(core)
         shell('settings','delete','secure','enabled_accessibility_services')
         shell('settings','put','secure','accessibility_enabled','0')
         time.sleep(2)
