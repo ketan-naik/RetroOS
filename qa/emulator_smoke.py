@@ -43,12 +43,34 @@ def launch(pkg,cls='.FixtureActivity'):
     result=shell('am','start','-W','-n',pkg+'/'+cls)
     assert 'Error:' not in result,result
 def dump():
-    shell('uiautomator','dump','/sdcard/retroqa.xml')
-    xml=shell('cat','/sdcard/retroqa.xml')
-    return ET.fromstring(xml)
+    last=''
+    for _ in range(3):
+        # Never read a previous screen when UIAutomator fails to produce a new dump.
+        shell('rm','-f','/sdcard/retroqa.xml')
+        last=adb('shell','uiautomator','dump','/sdcard/retroqa.xml',check=False)
+        xml=adb('shell','cat','/sdcard/retroqa.xml',check=False)
+        try:
+            tree=ET.fromstring(xml)
+            (out/'last-ui.xml').write_text(xml)
+            return tree
+        except ET.ParseError:
+            time.sleep(.5)
+    raise AssertionError('UIAutomator could not read current screen: '+last)
+def normalize(value):
+    return ' '.join((value or '').split()).casefold()
 def find_text(name):
-    expected=' '.join(name.split()).casefold()
-    return next((n for n in dump().iter('node') if ' '.join((n.get('text') or '').split()).casefold()==expected),None)
+    expected=normalize(name)
+    return next((n for n in dump().iter('node') if normalize(n.get('text'))==expected),None)
+def wait_text(name,timeout=25):
+    end=time.monotonic()+timeout
+    last=[]
+    while time.monotonic()<end:
+        tree=dump()
+        last=[(n.get('package'),n.get('text')) for n in tree.iter('node') if n.get('text')]
+        node=next((n for n in tree.iter('node') if normalize(n.get('text'))==normalize(name)),None)
+        if node is not None:return node
+        time.sleep(.5)
+    raise AssertionError('Expected visible text '+repr(name)+'; last screen: '+repr(last))
 def dialog_button(resource_id):
     return next((n for n in dump().iter('node') if n.get('resource-id')=='android:id/'+resource_id),None)
 def tap_node(node,long=False):
@@ -99,7 +121,10 @@ def main():
     assert shell('getprop','ro.kernel.qemu').strip()=='1' or shell('getprop','ro.boot.qemu').strip()=='1','Refusing non-emulator device'
     shell('wm','size','1080x2200')
     shell('wm','density','320')
+    shell('input','keyevent','KEYCODE_WAKEUP')
+    shell('wm','dismiss-keyguard')
     shell('input','keyevent','82')
+    shell('settings','put','system','screen_off_timeout','1800000')
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d)
         fixture_key=tmp/'fixture-only.p12'
@@ -112,7 +137,9 @@ def main():
         result=shell('cmd','package','set-home-activity',core+'/.MainActivity')
         assert 'Success' in result,result
         launch(core,'.MainActivity');wait_top(core)
-        assert find_text('ULTRA MINIMAL / STRICT') is not None
+        shell('input','keyevent','KEYCODE_HOME')
+        wait_top(core)
+        wait_text('ULTRA MINIMAL / STRICT')
         snapshot('01-home')
         log('PASS | Real Android home activity and strict home screen')
         tap('+ Add app')
@@ -129,7 +156,7 @@ def main():
         log('PASS | WhatsApp fixture launches without a delay')
         tap('QA WhatsApp',long=True);tap('QA Instagram')
         tap('QA Instagram')
-        assert find_text('Open QA Instagram intentionally?') is not None
+        wait_text('Open QA Instagram intentionally?')
         snapshot('03-session-dialog')
         tap_dialog('button2','Return home')
         wait_top(core)
@@ -179,7 +206,14 @@ except Exception as e:
     log('FAIL | '+repr(e))
     try:
         snapshot('failure')
-        (out/'failure-ui.xml').write_text(ET.tostring(dump(),encoding='unicode'))
+        tree=dump()
+        (out/'failure-ui.xml').write_text(ET.tostring(tree,encoding='unicode'))
+        log('VISIBLE UI | '+repr([(n.get('package'),n.get('resource-id'),n.get('text')) for n in tree.iter('node') if n.get('text')]))
+    except Exception as diagnostic:
+        log('DIAGNOSTIC ERROR | '+repr(diagnostic))
+    try:
+        log('FOREGROUND | '+current())
+        log('CRASH BUFFER | '+adb('logcat','-d','-b','crash')[-6000:])
     except Exception:pass
     raise
 finally:
