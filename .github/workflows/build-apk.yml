@@ -50,7 +50,7 @@ jobs:
           python3 qa/run_core_tests.py .
           kotlinc app/src/main/java/com/retroos/launcher/StrictPolicy.kt qa/StrictPolicyTest.kt -include-runtime -d "$RUNNER_TEMP/strict.jar"
           java -jar "$RUNNER_TEMP/strict.jar"
-      - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - run: gradle --no-daemon :app:assembleDebug :app:lintDebug :guard:assembleDebug :guard:lintDebug
       - run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath > dependencies.txt
       - name: Verify signature and APK permissions
         shell: bash
@@ -61,13 +61,24 @@ jobs:
           "$TOOLS/apksigner" verify --verbose "$APK"
           "$TOOLS/aapt" dump permissions "$APK" | tee permissions.txt
           python3 qa/check_apk_permissions.py permissions.txt
-          cp "$APK" RetroOS-v1.1.0-debug.apk
-          sha256sum RetroOS-v1.1.0-debug.apk > SHA256SUMS.txt
+          cp "$APK" RetroOS-v1.2.0-debug.apk
+          GUARD=guard/build/outputs/apk/debug/guard-debug.apk
+          "$TOOLS/apksigner" verify --verbose "$GUARD"
+          "$TOOLS/aapt" dump permissions "$GUARD" | tee guard-permissions.txt
+          python3 qa/check_guard_permissions.py guard-permissions.txt
+          CORE_CERT=$("$TOOLS/apksigner" verify --print-certs "$APK" | grep 'certificate SHA-256 digest')
+          GUARD_CERT=$("$TOOLS/apksigner" verify --print-certs "$GUARD" | grep 'certificate SHA-256 digest')
+          test "$CORE_CERT" = "$GUARD_CERT"
+          cp "$GUARD" RetroOS-Guard-v1.2.0-debug.apk
+          sha256sum RetroOS-v1.2.0-debug.apk RetroOS-Guard-v1.2.0-debug.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: RetroOS-v1.1.0-APK
+          name: RetroOS-v1.2.0-APK
           path: |
-            RetroOS-v1.1.0-debug.apk
+            RetroOS-v1.2.0-debug.apk
+            RetroOS-Guard-v1.2.0-debug.apk
+            guard-permissions.txt
+            guard/build/reports/lint-results-debug.html
             permissions.txt
             SHA256SUMS.txt
             dependencies.txt

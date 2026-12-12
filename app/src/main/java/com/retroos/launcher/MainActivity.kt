@@ -275,6 +275,7 @@ class MainActivity : Activity() {
         text(body,"SETTINGS",24f)
         row(body,"STRICT COMMITMENT","Shared entertainment wallet and 24-hour protection") { strictSettings() }
         row(body,"Ultra Minimal: ${if(prefs.getBoolean("ultra",true)) "ON" else "OFF"}") { prefs.edit().putBoolean("ultra",!prefs.getBoolean("ultra",true)).apply(); show("home") }
+        row(body,"GUARD ACCESSIBILITY SETTINGS","Optional companion; Android controls enable and disable") { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
         row(body,"ANDROID SETTINGS / RECOVERY") { openSettings(Settings.ACTION_SETTINGS) }
         row(body,"SET DEFAULT HOME") { if (android.os.Build.VERSION.SDK_INT >= 29) { val roles = getSystemService(RoleManager::class.java); if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) try { startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_HOME),1) } catch (_: Exception) { openSettings(Settings.ACTION_HOME_SETTINGS) } else openSettings(Settings.ACTION_HOME_SETTINGS) } else openSettings(Settings.ACTION_HOME_SETTINGS) }
         row(body,"ENABLE RETRO KEYBOARD","Android requires manual approval") { openSettings(Settings.ACTION_INPUT_METHOD_SETTINGS) }
@@ -285,7 +286,7 @@ class MainActivity : Activity() {
         text(body,"PRIVACY / No ads, network permission, analytics SDKs, keyboard logs or cloud storage. Usage monitoring is optional. Opening counts and cooldown timestamps are stored locally only when their respective rules are enabled for distracting apps.",13f)
         row(body,"ANDROID NOTIFICATION SETTINGS","Use Android to silence nonessential notifications") { try { startActivity(Intent("android.settings.NOTIFICATION_SETTINGS")) } catch (_: Exception) { openSettings(Settings.ACTION_SETTINGS) } }
         row(body,"ANDROID DO NOT DISTURB","Manage exceptions and schedules in Android") { openSettings("android.settings.ZEN_MODE_SETTINGS") }
-        text(body,"v1.1.0 / candidate · strict rules apply to RetroOS launches only",12f)
+        text(body,"v1.2.0 / candidate · strict rules apply to RetroOS launches only",12f)
     }
 
     private fun isStrictRestricted(app: App): Boolean = StrictPolicy.restricted(app.pkg,commitment.extra())
@@ -323,7 +324,7 @@ class MainActivity : Activity() {
     private fun strictSettings() {
         val s=commitment.state()
         AlertDialog.Builder(this).setTitle("Strict Commitment")
-            .setMessage(if(s.enabled) "30 minutes shared · 15-minute cooldown after return · five sessions per day. Full requested duration reserved. Cannot end another app or observe all exits. No Guard installed. "+if(s.pending>=0) "Disable requested; ${ceil((s.pending-s.now).coerceAtLeast(0)/3600000.0).toInt()} hours remain." else "Weakening requires 24 hours." else "Strict commitment is off. Enable immediately.")
+            .setMessage(if(s.enabled) "30 minutes shared · 15-minute cooldown after return · five sessions per day. Full requested duration reserved. Cannot end another app or observe all exits. Guard can enforce authorized session expiry when separately installed and enabled. "+if(s.pending>=0) "Disable requested; ${ceil((s.pending-s.now).coerceAtLeast(0)/3600000.0).toInt()} hours remain." else "Weakening requires 24 hours." else "Strict commitment is off. Enable immediately.")
             .setPositiveButton(if(s.enabled) if(s.pending>=0) "Cancel disable request" else "Request disable" else "Enable") { _,_ -> if(!s.enabled) commitment.enable() else if(s.pending>=0) commitment.cancelDisable() else commitment.requestDisable(); show("settings") }
             .setNeutralButton("Add restricted app") { _,_ -> val list=apps.filter { it.pkg !in StrictPolicy.exempt }.distinctBy { it.pkg }; AlertDialog.Builder(this).setTitle("Add restriction").setItems(list.map { it.label }.toTypedArray()) { _,i -> commitment.add(list[i].pkg); show("settings") }.setNegativeButton("Cancel",null).show() }
             .setNegativeButton("Close",null).show()
@@ -345,7 +346,7 @@ class MainActivity : Activity() {
         handler.post(tick)
         btn.setOnClickListener {
             if(!active || !dialog.isShowing || SystemClock.elapsedRealtime()<end || chosen !in choices.indices) return@setOnClickListener
-            val before=commitment.reserve(choices[chosen]*StrictPolicy.MINUTE)
+            val before=commitment.reserve(app.pkg,choices[chosen]*StrictPolicy.MINUTE)
             dialog.dismiss()
             if(before==null) { toast("Session unavailable"); return@setOnClickListener }
             if(!launch(app)) commitment.failedLaunch(before)
