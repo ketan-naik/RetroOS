@@ -166,14 +166,19 @@ def main():
         tap('PREVIEW HOME');wait_text('QA WhatsApp');wait_text('Strict commitment active')
         log('PASS | Three home layouts, font size, opt-in statistics and slot persistence')
         tap('QA WhatsApp',long=True);tap('Rename shortcut')
-        shell('input','keyevent','KEYCODE_MOVE_END')
-        for _ in range(len('QA WhatsApp')):shell('input','keyevent','KEYCODE_DEL')
-        shell('input','text','Messaging');tap_dialog('button1','Save');wait_text('Messaging')
+        field=next((n for n in dump().iter('node') if n.get('class')=='android.widget.EditText'),None)
+        assert field is not None,'Rename input not visible'
+        assert field.get('text')=='QA WhatsApp',field.attrib
+        # Rename dialog selects its current name. Focus explicitly and select all.
+        tap_node(field)
+        shell('input','keycombination','KEYCODE_CTRL_LEFT','KEYCODE_A')
+        shell('input','text','Messaging')
+        field=next((n for n in dump().iter('node') if n.get('class')=='android.widget.EditText'),None)
+        assert field is not None and field.get('text')=='Messaging',field.attrib if field is not None else 'No edit field'
+        tap_dialog('button1','Save');wait_text('Messaging')
         tap('Messaging',long=True);tap('Move to another slot');tap('Slot 2');wait_text('Messaging')
         tap('Messaging',long=True);tap('Rename shortcut')
-        shell('input','keyevent','KEYCODE_MOVE_END')
-        for _ in range(len('Messaging')):shell('input','keyevent','KEYCODE_DEL')
-        tap_dialog('button1','Save');wait_text('QA WhatsApp')
+        tap_dialog('button3','Use app name');wait_text('QA WhatsApp')
         log('PASS | Shortcut rename and reorder retain package identity')
         shell('input','swipe','540','1500','540','1000','250')
         wait_text('Search apps'); assert find_text('⌃  All apps') is None

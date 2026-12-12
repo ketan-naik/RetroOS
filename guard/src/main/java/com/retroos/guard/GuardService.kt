@@ -31,7 +31,28 @@ class GuardService : AccessibilityService() {
         }
     }
     private val screenReceiver=object: BroadcastReceiver() { override fun onReceive(context: Context?, intent: Intent?) { if(intent?.action==Intent.ACTION_SCREEN_OFF) onInterrupt() } }
-    override fun onServiceConnected() { super.onServiceConnected(); if(!receiverRegistered) { if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED) else registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF)); receiverRegistered=true }; if(!gestureRegistered) { val filter=IntentFilter("com.retroos.guard.HOME_GESTURE"); if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(gestureReceiver,filter,"com.retroos.launcher.permission.GUARD_BRIDGE",null,Context.RECEIVER_EXPORTED) else registerReceiver(gestureReceiver,filter,"com.retroos.launcher.permission.GUARD_BRIDGE",null); gestureRegistered=true } }
+    private val bridgePermission="com.retroos.launcher.permission.GUARD_BRIDGE"
+    // Only called on API 28–32, where the explicit exported flag is not required.
+    // Sender must still hold the signature-level permission on these versions.
+    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun registerLegacyGesture(filter: IntentFilter) {
+        check(android.os.Build.VERSION.SDK_INT < 33)
+        registerReceiver(gestureReceiver,filter,bridgePermission,null)
+    }
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        if(!receiverRegistered) {
+            if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED)
+            else registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF))
+            receiverRegistered=true
+        }
+        if(!gestureRegistered) {
+            val filter=IntentFilter("com.retroos.guard.HOME_GESTURE")
+            if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(gestureReceiver,filter,bridgePermission,null,Context.RECEIVER_EXPORTED)
+            else registerLegacyGesture(filter)
+            gestureRegistered=true
+        }
+    }
     private fun cancelDeadline() { deadline?.let { handler.removeCallbacks(it) }; deadline=null }
     private fun evaluate(pkg: String) {
         if(observed!=pkg) return

@@ -441,8 +441,10 @@ class MainActivity : Activity() {
             when(choice) {
                 0 -> editSlot(i)
                 1 -> {
-                    val field=EditText(this).apply { setSingleLine(true); filters=arrayOf(android.text.InputFilter.LengthFilter(32)); setText(prefs.getString("slotName_$i",apps.firstOrNull{it.key==prefs.getString("slot_$i","")}?.label ?: "")) }
-                    AlertDialog.Builder(this).setTitle("Rename shortcut").setView(field).setPositiveButton("Save") { _,_ -> val name=field.text.toString().trim(); val edit=prefs.edit(); if(name.isEmpty()) edit.remove("slotName_$i") else edit.putString("slotName_$i",name); edit.apply(); show("home") }.setNegativeButton("Cancel",null).show()
+                    val field=EditText(this).apply { setSingleLine(true); setSelectAllOnFocus(true); filters=arrayOf(android.text.InputFilter.LengthFilter(32)); setText(prefs.getString("slotName_$i",apps.firstOrNull{it.key==prefs.getString("slot_$i","")}?.label ?: "")); contentDescription="Shortcut name" }
+                    val dialog=AlertDialog.Builder(this).setTitle("Rename shortcut").setView(field).setPositiveButton("Save") { _,_ -> val name=field.text.toString().trim(); val edit=prefs.edit(); if(name.isEmpty()) edit.remove("slotName_$i") else edit.putString("slotName_$i",name); edit.apply(); show("home") }.setNeutralButton("Use app name") { _,_ -> prefs.edit().remove("slotName_$i").apply(); show("home") }.setNegativeButton("Cancel",null).create()
+                    dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+                    dialog.show(); field.requestFocus(); field.selectAll()
                 }
                 2 -> {
                     val targets=(0..3).filter{it!=i}
