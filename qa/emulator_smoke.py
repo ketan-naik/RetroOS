@@ -169,9 +169,9 @@ def main():
         field=next((n for n in dump().iter('node') if n.get('class')=='android.widget.EditText'),None)
         assert field is not None,'Rename input not visible'
         assert field.get('text')=='QA WhatsApp',field.attrib
-        # Rename dialog selects its current name. Focus explicitly and select all.
-        tap_node(field)
-        shell('input','keycombination','KEYCODE_CTRL_LEFT','KEYCODE_A')
+        # The dialog explicitly requests focus and selects the existing name.
+        # Avoid injecting Ctrl+A: Android's hardware shortcuts can dismiss the dialog.
+        assert field.get('focused')=='true',field.attrib
         shell('input','text','Messaging')
         field=next((n for n in dump().iter('node') if n.get('class')=='android.widget.EditText'),None)
         assert field is not None and field.get('text')=='Messaging',field.attrib if field is not None else 'No edit field'
