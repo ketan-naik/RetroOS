@@ -12,7 +12,11 @@ def log(s):
     print(s,flush=True)
     with report.open('a') as f:f.write(s+'\n')
 def run(*args,check=True):
-    return subprocess.run([str(x) for x in args],capture_output=True,text=True,check=check)
+    r=subprocess.run([str(x) for x in args],capture_output=True,text=True,check=False)
+    if check and r.returncode:
+        log('COMMAND FAILED | '+str(args[0])+' | '+r.stdout+' | '+r.stderr)
+        r.check_returncode()
+    return r
 def adb(*args,check=True):
     r=run('adb',*args,check=check)
     return r.stdout+r.stderr
@@ -54,7 +58,7 @@ def tap(name,long=False):
 def check(name,fn):
     fn()
     log('PASS | '+name)
-def build_fixture(tmp,pkg,label):
+def build_fixture(tmp,pkg,label,fixture_key):
     folder=tmp/pkg; folder.mkdir()
     sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
     tools=sdk/'build-tools/35.0.0'; jar=sdk/'platforms/android-35/android.jar'
@@ -70,7 +74,7 @@ def build_fixture(tmp,pkg,label):
     run(tools/'aapt','package','-f','-M',manifest,'-I',jar,'-F',unsigned)
     with zipfile.ZipFile(unsigned,'a') as z:z.write(dex/'classes.dex','classes.dex')
     run(tools/'zipalign','-f','4',unsigned,aligned)
-    run(tools/'apksigner','sign','--ks',Path.home()/'.android/debug.keystore','--ks-pass','pass:android','--key-pass','pass:android','--out',signed,aligned)
+    run(tools/'apksigner','sign','--ks',fixture_key,'--ks-key-alias','fixture','--ks-pass','pass:fixture-only','--key-pass','pass:fixture-only','--out',signed,aligned)
     return signed
 core='com.retroos.launcher'
 guard='com.retroos.guard'
@@ -83,8 +87,10 @@ def main():
     shell('input','keyevent','82')
     with tempfile.TemporaryDirectory() as d:
         tmp=Path(d)
-        instagram=build_fixture(tmp,ig,'QA Instagram')
-        whatsapp=build_fixture(tmp,wa,'QA WhatsApp')
+        fixture_key=tmp/'fixture-only.p12'
+        run('keytool','-genkeypair','-keystore',fixture_key,'-storetype','PKCS12','-storepass','fixture-only','-keypass','fixture-only','-alias','fixture','-keyalg','RSA','-keysize','2048','-validity','2','-dname','CN=Disposable RetroOS QA Fixture','-noprompt')
+        instagram=build_fixture(tmp,ig,'QA Instagram',fixture_key)
+        whatsapp=build_fixture(tmp,wa,'QA WhatsApp',fixture_key)
         for apk in [root/'app/build/outputs/apk/debug/app-debug.apk',root/'guard/build/outputs/apk/debug/guard-debug.apk',instagram,whatsapp]:
             assert 'Success' in adb('install',str(apk))
         log('PASS | Installed both actual APKs and two local synthetic fixtures')
