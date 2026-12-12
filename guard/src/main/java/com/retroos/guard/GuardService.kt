@@ -20,8 +20,18 @@ class GuardService : AccessibilityService() {
     private var observed: String?=null
     private var deadline: Runnable?=null
     private var receiverRegistered=false
+    private var gestureRegistered=false
+    private val gestureReceiver=object:BroadcastReceiver() {
+        override fun onReceive(context:Context?,intent:Intent?) {
+            if(intent?.action!="com.retroos.guard.HOME_GESTURE" || observed!="com.retroos.launcher") return
+            when(intent.getStringExtra("action")) {
+                "notifications" -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+                "lock" -> performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            }
+        }
+    }
     private val screenReceiver=object: BroadcastReceiver() { override fun onReceive(context: Context?, intent: Intent?) { if(intent?.action==Intent.ACTION_SCREEN_OFF) onInterrupt() } }
-    override fun onServiceConnected() { super.onServiceConnected(); if(!receiverRegistered) { if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED) else registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF)); receiverRegistered=true } }
+    override fun onServiceConnected() { super.onServiceConnected(); if(!receiverRegistered) { if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED) else registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF)); receiverRegistered=true }; if(!gestureRegistered) { val filter=IntentFilter("com.retroos.guard.HOME_GESTURE"); if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(gestureReceiver,filter,"com.retroos.launcher.permission.GUARD_BRIDGE",null,Context.RECEIVER_EXPORTED) else registerReceiver(gestureReceiver,filter,"com.retroos.launcher.permission.GUARD_BRIDGE",null); gestureRegistered=true } }
     private fun cancelDeadline() { deadline?.let { handler.removeCallbacks(it) }; deadline=null }
     private fun evaluate(pkg: String) {
         if(observed!=pkg) return
@@ -47,5 +57,5 @@ class GuardService : AccessibilityService() {
         evaluate(pkg)
     }
     override fun onInterrupt() { observed=null; cancelDeadline() }
-    override fun onDestroy() { onInterrupt(); if(receiverRegistered) { unregisterReceiver(screenReceiver); receiverRegistered=false }; super.onDestroy() }
+    override fun onDestroy() { onInterrupt(); if(receiverRegistered) { unregisterReceiver(screenReceiver); receiverRegistered=false }; if(gestureRegistered) { unregisterReceiver(gestureReceiver); gestureRegistered=false }; super.onDestroy() }
 }

@@ -17,6 +17,10 @@ import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.GestureDetector
+import android.os.BatteryManager
+import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -51,6 +55,51 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var delayDialog: AlertDialog? = null
     private var lastZen = false
+    private var homeScroll: ScrollView? = null
+    private var homeDate: TextView? = null
+    private var homeBattery: TextView? = null
+    private var gestureX=0f
+    private var gestureY=0f
+    private var trackingSwipe=false
+    private var consumedSwipe=false
+    private fun redesignedHome() = page=="home" && prefs.getBoolean("ultra",true)
+    private fun homeStyle() = HomeDesign.style(prefs.getInt("homeStyle",0))
+    private fun homeFont() = HomeDesign.font(prefs.getInt("homeFont",1))
+    override fun dispatchTouchEvent(e:MotionEvent):Boolean {
+        if(!::prefs.isInitialized || !redesignedHome() || delayDialog?.isShowing==true) return super.dispatchTouchEvent(e)
+        when(e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { gestureX=e.x; gestureY=e.y; trackingSwipe=true; consumedSwipe=false }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> trackingSwipe=false
+            MotionEvent.ACTION_MOVE -> {
+                if(consumedSwipe) return true
+                if(trackingSwipe) {
+                    val d=HomeDesign.swipe((e.x-gestureX)/resources.displayMetrics.density,(e.y-gestureY)/resources.displayMetrics.density)
+                    if(d!=0 && homeScroll?.canScrollVertically(if(d<0) 1 else -1)!=true) {
+                        val cancel=MotionEvent.obtain(e); cancel.action=MotionEvent.ACTION_CANCEL
+                        super.dispatchTouchEvent(cancel); cancel.recycle()
+                        trackingSwipe=false; consumedSwipe=true; return true
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                trackingSwipe=false
+                if(consumedSwipe) {
+                    consumedSwipe=false
+                    val d=HomeDesign.swipe((e.x-gestureX)/resources.displayMetrics.density,(e.y-gestureY)/resources.displayMetrics.density)
+                    if(d<0) { searchDraft=""; show("apps") }
+                    if(d>0) requestHomeAction("notifications")
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(e)
+    }
+    private fun requestHomeAction(action:String) {
+        if(!active || !redesignedHome() || (action=="lock" && !prefs.getBoolean("homeDoubleLock",false))) return
+        val enabled=try { Settings.Secure.getString(contentResolver,Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty().split(':').any { ComponentName.unflattenFromString(it)?.packageName=="com.retroos.guard" } } catch (_:Exception) { false }
+        if(!enabled) { toast(if(action=="notifications") "Swipe down from the Android status bar, or enable Guard." else "Double-tap lock requires enabled Guard."); return }
+        sendBroadcast(Intent("com.retroos.guard.HOME_GESTURE").setPackage("com.retroos.guard").putExtra("action",action),"com.retroos.launcher.permission.GUARD_BRIDGE")
+    }
     private val ticker = object : Runnable { override fun run() { if (!active) return; updateClock(); scheduleClockTick() } }
     private fun scheduleClockTick() { handler.removeCallbacks(ticker); if (active) handler.postDelayed(ticker, OfflineCore.clockRefreshDelay(System.currentTimeMillis(), zenRemaining())) }
     override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); prefs = RetroTheme.prefs(this); commitment = CommitmentStore(this) { bootId() }; tools = LocalTools(this, prefs); migrate(); searchDraft = savedInstanceState?.getString("search", "") ?: ""; calcA = savedInstanceState?.getString("calcA", "") ?: ""; calcB = savedInstanceState?.getString("calcB", "") ?: ""; calcResult = savedInstanceState?.getString("calcResult", "Result: —") ?: "Result: —"; show(savedInstanceState?.getString("page") ?: "home") }
@@ -87,30 +136,45 @@ class MainActivity : Activity() {
     }
     private fun text(parent: LinearLayout, s: String, size: Float = 14f): TextView = RetroTheme.label(this, palette, s, size).also { parent.addView(it) }
     private fun show(next: String) {
-        tools.pause(); page = next; palette = if(prefs.getBoolean("ultra",true)) RetroTheme.palettes[2] else RetroTheme.get(this); lastZen = zenRemaining() > 0
+        tools.pause(); page = next; homeScroll=null; homeDate=null; homeBattery=null; palette = if(prefs.getBoolean("ultra",true)) RetroTheme.palettes[2] else RetroTheme.get(this); lastZen = zenRemaining() > 0
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(palette.bg); setPadding(dp(14), dp(10), dp(14), dp(10)) }
         window.statusBarColor = palette.bg; window.navigationBarColor = palette.bg
         window.decorView.systemUiVisibility = if (android.graphics.Color.luminance(palette.bg) > .5f) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
         if (android.os.Build.VERSION.SDK_INT >= 30) { window.setDecorFitsSystemWindows(false); root.setOnApplyWindowInsetsListener { v, insets -> val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()); v.setPadding(dp(14)+bars.left, dp(10)+bars.top, dp(14)+bars.right, dp(10)+bars.bottom); insets } }
         status = text(root, "R E T R O O S  /  OFFLINE", 12f)
         clock = text(root, "", 34f).apply { gravity = Gravity.CENTER; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD) }
-        val scroll = ScrollView(this).apply { isFillViewport = true }; root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        if(redesignedHome()) {
+            status.visibility=View.GONE
+            clock.textSize=if(homeStyle()==2) 52f else 66f
+            clock.typeface=Typeface.create(if(homeStyle()==2) "monospace" else "sans-serif-light",Typeface.NORMAL)
+            clock.setPadding(0,dp(14),0,0)
+            clock.setOnClickListener { systemIntent(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)) }
+            clock.contentDescription="Clock and alarms"
+            homeDate=TextView(this).apply { textSize=14f; setTextColor(0xffaaaaaa.toInt()); gravity=Gravity.CENTER; visibility=if(prefs.getBoolean("homeDate",true)) View.VISIBLE else View.GONE }
+            root.addView(homeDate)
+            homeBattery=TextView(this).apply { textSize=12f; setTextColor(0xffaaaaaa.toInt()); gravity=Gravity.CENTER; setPadding(0,dp(4),0,dp(8)); visibility=if(prefs.getBoolean("homeBattery",true)) View.VISIBLE else View.GONE }
+            root.addView(homeBattery)
+        }
+        val scroll = ScrollView(this).apply { isFillViewport = true; if(redesignedHome()) isVerticalScrollBarEnabled=false }; root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        if(redesignedHome()) homeScroll=scroll
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; scroll.addView(body)
         setContentView(root); updateClock(); scheduleClockTick()
         if (lastZen && next !in setOf("home", "apps", "settings", "usage")) { text(body, "Launcher focus is active. Return home to access your allowed apps."); row(body, "HOME") { show("home") }; return }
-        when (next) { "home" -> home(); "apps" -> drawer(); "settings" -> settings(); "rules" -> rules(); "zen" -> zen(); "usage" -> usage(); "notes" -> notes(); "calc" -> calc(); "schedule" -> schedule(); "tools" -> tools.menu(body, palette) { show(it) }; "tasks", "calendar", "timer", "dial", "expenses", "game", "intentions" -> tools.render(next, body, palette) { show(it) }; else -> home() }
+        when (next) { "home" -> home(); "apps" -> drawer(); "settings" -> settings(); "customize" -> customize(); "rules" -> rules(); "zen" -> zen(); "usage" -> usage(); "notes" -> notes(); "calc" -> calc(); "schedule" -> schedule(); "tools" -> tools.menu(body, palette) { show(it) }; "tasks", "calendar", "timer", "dial", "expenses", "game", "intentions" -> tools.render(next, body, palette) { show(it) }; else -> home() }
         if (next != "home") row(body, "← HOME") { show("home") }
     }
     private fun updateClock() {
         if (!::clock.isInitialized) return
         val remaining = zenRemaining()
-        clock.text = if (remaining > 0) formatTime(remaining) else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        clock.text = if (remaining > 0) formatTime(remaining) else SimpleDateFormat(if(redesignedHome() && prefs.getBoolean("home12h",false)) "h:mm a" else "HH:mm", Locale.getDefault()).format(Date())
+        homeDate?.text=SimpleDateFormat("EEEE, MMMM d",Locale.getDefault()).format(Date())
+        homeBattery?.let { val level=getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1; it.text=if(level in 0..100) "$level% battery" else "Battery unavailable" }
         status.text = if (remaining > 0) "FOCUS / LAUNCHER ONLY" else if (scheduleActive()) "SCHEDULE / LAUNCHER ONLY" else "R E T R O O S   /   OFFLINE"
         if (lastZen && remaining <= 0) { lastZen = false; show(page) }
     }
     private fun home() {
-        text(body, SimpleDateFormat("EEEE, dd MMM yyyy", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()), 13f).gravity = Gravity.CENTER
         if (prefs.getBoolean("ultra",true)) { ultraHome(); return }
+        text(body, SimpleDateFormat("EEEE, dd MMM yyyy", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()), 13f).gravity = Gravity.CENTER
         if (zenRemaining() > 0) { text(body, "Focus session active. Only allowed apps appear here. Other Android routes remain available."); row(body, "END FOCUS", "Cancel launcher-only session") { endFocus(); show("home") }; row(body,"PHONE / SYSTEM DIALER") { try { startActivity(Intent(Intent.ACTION_DIAL)) } catch (_: Exception) { toast("Use Android Phone for calls.") } } }
         val pins = selected("pins")
         val visible = apps.filter { (it.key in pins) && it.key !in selected("hidden") && (zenRemaining() <= 0 || it.pkg in selected("allowed")) }
@@ -268,6 +332,9 @@ class MainActivity : Activity() {
     private fun openSettings(action: String) { try { startActivity(Intent(action)) } catch (_: Exception) { toast("Settings unavailable on this device.") } }
     private fun settings() {
         text(body,"SETTINGS",24f)
+        row(body,"HOME CUSTOMIZATION","Layouts, shortcuts, clock and gestures") { show("customize") }
+        row(body,"ESSENTIAL TOOLS") { show("tools") }
+        row(body,"NOTES") { show("notes") }; row(body,"CALCULATOR") { show("calc") }; row(body,"SCREEN TIME") { show("usage") }
         row(body,"STRICT COMMITMENT","Shared entertainment wallet and 24-hour protection") { strictSettings() }
         row(body,"Ultra Minimal: ${if(prefs.getBoolean("ultra",true)) "ON" else "OFF"}") { prefs.edit().putBoolean("ultra",!prefs.getBoolean("ultra",true)).apply(); show("home") }
         row(body,"GUARD ACCESSIBILITY SETTINGS","Optional companion; Android controls enable and disable") { openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
@@ -281,7 +348,7 @@ class MainActivity : Activity() {
         text(body,"PRIVACY / No ads, network permission, analytics SDKs, keyboard logs or cloud storage. Usage monitoring is optional. Opening counts and cooldown timestamps are stored locally only when their respective rules are enabled for distracting apps.",13f)
         row(body,"ANDROID NOTIFICATION SETTINGS","Use Android to silence nonessential notifications") { try { startActivity(Intent("android.settings.NOTIFICATION_SETTINGS")) } catch (_: Exception) { openSettings(Settings.ACTION_SETTINGS) } }
         row(body,"ANDROID DO NOT DISTURB","Manage exceptions and schedules in Android") { openSettings("android.settings.ZEN_MODE_SETTINGS") }
-        text(body,"v1.2.0 / candidate · strict rules apply to RetroOS launches only",12f)
+        text(body,"v2.0.0 / candidate · strict rules apply to RetroOS launches only",12f)
     }
 
     private fun isStrictRestricted(app: App): Boolean = StrictPolicy.restricted(app.pkg,commitment.extra())
@@ -295,26 +362,120 @@ class MainActivity : Activity() {
     private fun systemIntent(intent: Intent) {
         try { startActivity(intent) } catch (_: Exception) { toast("Unavailable. Use Android system apps.") }
     }
+    private data class HomeTile(val name:String,val glyph:String,val action:()->Unit,val hold:(()->Unit)?=null)
+    private fun homeLabel(value:String,size:Float,center:Boolean=true):TextView = TextView(this).apply {
+        text=value; textSize=size; setTextColor(palette.fg); gravity=if(center) Gravity.CENTER else Gravity.CENTER_VERTICAL
+        typeface=Typeface.create(if(homeStyle()==2) "monospace" else "sans-serif",Typeface.NORMAL)
+        setPadding(dp(8),dp(4),dp(8),dp(4))
+    }
+    private fun tile(parent:LinearLayout,t:HomeTile,index:Int,grid:Boolean) {
+        val item=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL; gravity=if(grid) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            minimumHeight=dp(if(grid) 74 else 48); setPadding(dp(5),dp(4),dp(5),dp(4)); isClickable=true; isFocusable=true
+            if(homeStyle()==2) background=RetroTheme.border(this@MainActivity,palette)
+        }
+        if(grid) item.addView(HomeGlyph(this,t.glyph,palette.fg),LinearLayout.LayoutParams(dp(28),dp(28)))
+        val name=homeLabel(if(homeStyle()==2) String.format(Locale.ROOT,"%02d  %s",index+1,t.name) else t.name,homeFont().toFloat(),grid).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END }
+        item.addView(name,LinearLayout.LayoutParams(-1,-2))
+        item.setOnClickListener { t.action() }; if(t.hold!=null) item.setOnLongClickListener { t.hold.invoke(); true }
+        val lp=if(grid) LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-1,-2)
+        lp.setMargins(dp(3),dp(2),dp(3),dp(2)); parent.addView(item,lp)
+    }
     private fun ultraHome() {
         val s=commitment.state()
-        text(body,"ULTRA MINIMAL / "+if(s.enabled) "STRICT" else "UNRESTRICTED",13f)
-        val builtins=listOf("Phone" to Intent(Intent.ACTION_DIAL),"Messages" to Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING),"Camera" to Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),"Clock" to Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
-        for((name,intent) in builtins) row(body,name) { systemIntent(intent) }
+        val tiles=mutableListOf(
+            HomeTile("Phone","phone",{systemIntent(Intent(Intent.ACTION_DIAL))}),
+            HomeTile("Messages","message",{systemIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING))}),
+            HomeTile("Camera","camera",{systemIntent(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))}),
+            HomeTile("Clock","clock",{systemIntent(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))})
+        )
         for(i in 0..3) {
             val key=prefs.getString("slot_$i","")
             val app=apps.firstOrNull { it.key==key }
-            row(body,app?.label ?: if(key.isNullOrEmpty()) "+ Add app" else "+ Replace unavailable app",if(app!=null && s.enabled && isStrictRestricted(app)) "Restricted / long press to edit" else "Slot ${i+1} · long press to edit") { if(app!=null) dispatchApp(app) else editSlot(i) }.setOnLongClickListener { editSlot(i); true }
+            val name=if(app!=null) prefs.getString("slotName_$i",null)?.takeIf{it.isNotBlank()} ?: app.label else if(key.isNullOrEmpty()) "+ Add app" else "+ Replace unavailable app"
+            tiles.add(HomeTile(name,if(app==null) "plus" else HomeDesign.glyph(app.pkg),{if(app!=null) dispatchApp(app) else editSlot(i)},{if(app!=null) slotMenu(i) else editSlot(i)}))
         }
-        if(s.enabled) text(body,"Reserved entertainment: ${s.spent/60000}/30 min · ${s.count}/5 sessions",12f)
-        if(s.cooldown>s.now && s.enabled) text(body,"Cooldown: ${ceil((s.cooldown-s.now)/60000.0).toInt()} min (refresh on return)",12f)
-        row(body,"ESSENTIAL / ALL APPS","Search all apps; entertainment rules still apply") { show("apps") }
-        row(body,"SETTINGS / RECOVERY") { show("settings") }
+        body.gravity=Gravity.CENTER_HORIZONTAL
+        val grid=homeStyle()==0
+        if(grid) {
+            for(i in tiles.indices step 2) {
+                val line=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
+                body.addView(line,LinearLayout.LayoutParams(-1,-2))
+                tile(line,tiles[i],i,true); tile(line,tiles[i+1],i+1,true)
+            }
+        } else tiles.forEachIndexed { i,t -> tile(body,t,i,false) }
+        if(prefs.getBoolean("homeStats",false)) {
+            if(s.enabled) body.addView(homeLabel("Entertainment remaining: ${(StrictPolicy.BUDGET-s.spent)/60000} min · ${s.count}/5 sessions",12f))
+            if(s.cooldown>s.now && s.enabled) body.addView(homeLabel("Cooldown: ${ceil((s.cooldown-s.now)/60000.0).toInt()} min",12f))
+            body.addView(homeLabel(if(s.enabled) "Strict commitment active" else "Strict commitment off",12f))
+        }
+        val blank=View(this).apply {
+            contentDescription="Home customization area"; isClickable=true; isFocusable=true
+            setOnLongClickListener { show("customize"); true }
+            val detector=GestureDetector(this@MainActivity,object:GestureDetector.SimpleOnGestureListener(){
+                override fun onDown(e:MotionEvent)=true
+                override fun onSingleTapConfirmed(e:MotionEvent):Boolean { performClick(); return true }
+                override fun onDoubleTap(e:MotionEvent):Boolean { requestHomeAction("lock"); return true }
+                override fun onLongPress(e:MotionEvent) { performLongClick() }
+            })
+            setOnTouchListener { _,e -> detector.onTouchEvent(e); true }
+        }
+        body.addView(blank,LinearLayout.LayoutParams(-1,dp(40),1f))
+        val all=homeLabel("⌃  All apps",15f).apply { minimumHeight=dp(48); isClickable=true; isFocusable=true; setOnClickListener { searchDraft=""; show("apps") } }
+        body.addView(all,LinearLayout.LayoutParams(-1,-2))
+        val settings=homeLabel("Settings",13f).apply { minimumHeight=dp(48); isClickable=true; isFocusable=true; setOnClickListener { show("settings") }; setOnLongClickListener { show("customize"); true } }
+        body.addView(settings,LinearLayout.LayoutParams(-1,-2))
     }
-    private fun editSlot(i: Int) {
+    private fun editSlot(i:Int) {
         refreshApps()
         val current=apps.filter { a -> (0..3).none { j -> j!=i && prefs.getString("slot_$j","")==a.key } }
         val names=arrayOf("Remove shortcut")+current.map { it.label }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Choose app for slot ${i+1}").setItems(names) { _,index -> val edit=prefs.edit(); if(index==0) edit.remove("slot_$i") else edit.putString("slot_$i",current[index-1].key); edit.apply(); show("home") }.setNegativeButton("Cancel",null).show()
+        AlertDialog.Builder(this).setTitle("Choose app for slot ${i+1}").setItems(names) { _,index ->
+            val edit=prefs.edit().remove("slotName_$i")
+            if(index==0) edit.remove("slot_$i") else edit.putString("slot_$i",current[index-1].key)
+            edit.apply(); show("home")
+        }.setNegativeButton("Cancel",null).show()
+    }
+    private fun slotMenu(i:Int) {
+        AlertDialog.Builder(this).setTitle("Edit shortcut").setItems(arrayOf("Replace app","Rename shortcut","Move to another slot","Remove shortcut")) { _,choice ->
+            when(choice) {
+                0 -> editSlot(i)
+                1 -> {
+                    val field=EditText(this).apply { setSingleLine(true); filters=arrayOf(android.text.InputFilter.LengthFilter(32)); setText(prefs.getString("slotName_$i",apps.firstOrNull{it.key==prefs.getString("slot_$i","")}?.label ?: "")) }
+                    AlertDialog.Builder(this).setTitle("Rename shortcut").setView(field).setPositiveButton("Save") { _,_ -> val name=field.text.toString().trim(); val edit=prefs.edit(); if(name.isEmpty()) edit.remove("slotName_$i") else edit.putString("slotName_$i",name); edit.apply(); show("home") }.setNegativeButton("Cancel",null).show()
+                }
+                2 -> {
+                    val targets=(0..3).filter{it!=i}
+                    AlertDialog.Builder(this).setTitle("Move to slot").setItems(targets.map{"Slot ${it+1}"}.toTypedArray()) { _,idx ->
+                        val j=targets[idx]; val edit=prefs.edit()
+                        for(prefix in listOf("slot_","slotName_")) {
+                            val a=prefs.getString(prefix+i,null); val b=prefs.getString(prefix+j,null)
+                            if(a==null) edit.remove(prefix+j) else edit.putString(prefix+j,a)
+                            if(b==null) edit.remove(prefix+i) else edit.putString(prefix+i,b)
+                        }
+                        edit.apply(); show("home")
+                    }.setNegativeButton("Cancel",null).show()
+                }
+                3 -> { prefs.edit().remove("slot_$i").remove("slotName_$i").apply(); show("home") }
+            }
+        }.setNegativeButton("Cancel",null).show()
+    }
+    private fun customize() {
+        text(body,"HOME CUSTOMIZATION",24f)
+        val styles=HomeDesign.styles
+        row(body,"Layout: ${styles[homeStyle()]}") { AlertDialog.Builder(this).setTitle("Home layout").setSingleChoiceItems(styles.toTypedArray(),homeStyle()) { d,i -> prefs.edit().putInt("homeStyle",i).apply(); d.dismiss(); show("customize") }.setNegativeButton("Cancel",null).show() }
+        val fonts=listOf("Small","Medium","Large")
+        row(body,"Font: ${fonts[prefs.getInt("homeFont",1).coerceIn(0,2)]}") { AlertDialog.Builder(this).setTitle("Font size").setSingleChoiceItems(fonts.toTypedArray(),prefs.getInt("homeFont",1).coerceIn(0,2)) { d,i -> prefs.edit().putInt("homeFont",i).apply(); d.dismiss(); show("customize") }.setNegativeButton("Cancel",null).show() }
+        fun option(label:String,key:String,default:Boolean,subtitle:String?=null) {
+            row(body,"$label: "+if(prefs.getBoolean(key,default)) "ON" else "OFF",subtitle) { prefs.edit().putBoolean(key,!prefs.getBoolean(key,default)).apply(); show("customize") }
+        }
+        option("12-hour clock","home12h",false)
+        option("Show date","homeDate",true)
+        option("Show battery","homeBattery",true)
+        option("Show detox statistics","homeStats",false)
+        option("Double-tap lock","homeDoubleLock",false,"Requires optional enabled Guard")
+        text(body,"Swipe up for apps. Swipe down for notifications with Guard; otherwise use the system status bar. Long press blank space to customize.",13f)
+        row(body,"PREVIEW HOME") { show("home") }
     }
     private fun strictSettings() {
         val s=commitment.state()

@@ -14,8 +14,8 @@ else:
 main=read('/MainActivity.kt'); kb=read('/RetroKeyboard.kt'); manifest=read('/AndroidManifest.xml'); gradle=read('/app/build.gradle.kts')
 print('STATIC PASS | XML parsing and input integrity',flush=True)
 root=ET.fromstring(manifest); ns='{http://schemas.android.com/apk/res/android}'; tools='{http://schemas.android.com/tools}'
-assert [n.get(ns+'name') for n in root.findall('uses-permission') if n.get(tools+'node')!='remove']==['android.permission.PACKAGE_USAGE_STATS']; assert 'dependencies' not in gradle
-print('STATIC PASS | only usage-stats permission requested; no declared app dependencies',flush=True)
+assert [n.get(ns+'name') for n in root.findall('uses-permission') if n.get(tools+'node')!='remove']==['android.permission.PACKAGE_USAGE_STATS','com.retroos.launcher.permission.GUARD_BRIDGE']; assert 'dependencies' not in gradle
+print('STATIC PASS | only usage-stats and signature bridge permissions requested; no declared app dependencies',flush=True)
 assert root.find('application').get(ns+'allowBackup')=='false' and 'tools:node="remove"' in manifest
 print('STATIC PASS | backup disabled; INTERNET removal marker',flush=True)
 assert not re.search(r'\b(Log\.|println\(|getTextBeforeCursor\(|getTextAfterCursor\(|SharedPreferences|RetroTheme\.prefs)',kb)
