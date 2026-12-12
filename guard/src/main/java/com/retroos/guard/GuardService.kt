@@ -2,6 +2,10 @@ package com.retroos.guard
 
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +19,9 @@ class GuardService : AccessibilityService() {
     private val bridge=Uri.parse("content://com.retroos.launcher.guard")
     private var observed: String?=null
     private var deadline: Runnable?=null
+    private var receiverRegistered=false
+    private val screenReceiver=object: BroadcastReceiver() { override fun onReceive(context: Context?, intent: Intent?) { if(intent?.action==Intent.ACTION_SCREEN_OFF) onInterrupt() } }
+    override fun onServiceConnected() { super.onServiceConnected(); if(!receiverRegistered) { if(android.os.Build.VERSION.SDK_INT>=33) registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED) else registerReceiver(screenReceiver,IntentFilter(Intent.ACTION_SCREEN_OFF)); receiverRegistered=true } }
     private fun cancelDeadline() { deadline?.let { handler.removeCallbacks(it) }; deadline=null }
     private fun evaluate(pkg: String) {
         if(observed!=pkg) return
@@ -40,5 +47,5 @@ class GuardService : AccessibilityService() {
         evaluate(pkg)
     }
     override fun onInterrupt() { observed=null; cancelDeadline() }
-    override fun onDestroy() { onInterrupt(); super.onDestroy() }
+    override fun onDestroy() { onInterrupt(); if(receiverRegistered) { unregisterReceiver(screenReceiver); receiverRegistered=false }; super.onDestroy() }
 }

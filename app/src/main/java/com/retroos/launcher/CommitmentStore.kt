@@ -43,13 +43,14 @@ internal class CommitmentStore(context: Context, private val boot: () -> String)
     }
     fun failedLaunch(before: State) = synchronized(lock) { p.edit().putLong("spent",before.spent).putInt("count",before.count).putBoolean("active",false).remove("target").remove("expires").remove("seen").commit() }
     private fun finish(s: State) { if(s.active) p.edit().putBoolean("active",false).remove("target").remove("expires").remove("seen").putLong("cooldown",maxOf(s.cooldown,s.now+StrictPolicy.COOLDOWN)).commit() }
-    fun finishOnReturn() = synchronized(lock) { finish(state()) }
+    fun finishOnReturn() = synchronized(lock) { if(p.getBoolean("active",false)) finish(state()) }
     data class Decision(val block: Boolean, val remaining: Long)
     // Only a matched package can receive a blocking decision; unrelated apps are never redirected.
     fun observe(pkg: String): Decision = synchronized(lock) {
+        val restricted=StrictPolicy.restricted(pkg,extra())
+        if(!restricted && !p.getBoolean("active",false)) return@synchronized Decision(false,0)
         val s=state()
         if(!s.enabled) return@synchronized Decision(false,0)
-        val restricted=StrictPolicy.restricted(pkg,extra())
         val target=p.getString("target","")
         val expiry=p.getLong("expires",0)
         val seen=p.getBoolean("seen",false)

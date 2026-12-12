@@ -142,12 +142,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(app.label).setItems(items) { _, index -> when (index) { 0 -> toggle("pins", app.key); 1 -> toggle("hidden", app.key); 2 -> toggle("distracting", app.pkg); 3 -> toggle("allowed", app.pkg) }; show(page) }.setNegativeButton("Cancel", null).show()
     }
     // The fallback is process-local, never a device identifier and never transmitted.
-    private val bootToken by lazy {
-        val count = try { Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1) } catch (_: Exception) { -1 }
-        if (count >= 0) "boot:$count" else "process:${processToken}"
-    }
-    private companion object { val processToken = java.util.UUID.randomUUID().toString() }
-    private fun bootId() = bootToken
+    private fun bootId() = BootIdentity.of(this)
     private fun launch(app: App): Boolean = try {
         if(app.user == android.os.Process.myUserHandle()) startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else getSystemService(android.content.pm.LauncherApps::class.java)!!.startMainActivity(app.component,app.user,null,null); true
     } catch (_: Exception) { toast("Unable to open app."); refreshApps(); show(page); false }

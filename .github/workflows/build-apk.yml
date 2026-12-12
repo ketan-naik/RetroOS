@@ -50,6 +50,7 @@ jobs:
           python3 qa/run_core_tests.py .
           kotlinc app/src/main/java/com/retroos/launcher/StrictPolicy.kt qa/StrictPolicyTest.kt -include-runtime -d "$RUNNER_TEMP/strict.jar"
           java -jar "$RUNNER_TEMP/strict.jar"
+          python3 qa/run_commitment_tests.py .
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug :guard:assembleDebug :guard:lintDebug
       - run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath > dependencies.txt
       - name: Verify signature and APK permissions
