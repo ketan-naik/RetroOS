@@ -1,0 +1,28 @@
+package com.retroos.launcher
+fun main() {
+    val p=StrictPolicy
+    check(p.restricted("com.instagram.android",emptySet()))
+    check(p.restricted("com.instagram.lite",emptySet()))
+    check(p.restricted("com.facebook.katana",emptySet()))
+    check(p.restricted("com.facebook.lite",emptySet()))
+    check(p.restricted("com.snapchat.android",emptySet()))
+    check(!p.restricted("com.whatsapp",setOf("com.whatsapp")))
+    check(!p.restricted("com.whatsapp.w4b",setOf("com.whatsapp.w4b")))
+    check(!p.restricted("example.bank",emptySet()))
+    check(p.restricted("example.social",setOf("example.social")))
+    check((0..4).map(p::delay)==listOf(15000L,30000L,60000L,120000L,300000L))
+    check(p.permitted(0,0,0,0,15*p.MINUTE))
+    check(!p.permitted(0,0,1,0,15*p.MINUTE))
+    check(p.permitted(15*p.MINUTE,1,100,100,15*p.MINUTE))
+    check(!p.permitted(25*p.MINUTE,1,0,0,10*p.MINUTE))
+    check(!p.permitted(30*p.MINUTE,2,0,0,p.MINUTE))
+    check(!p.permitted(0,5,0,0,p.MINUTE))
+    check(!p.permitted(0,0,0,0,16*p.MINUTE))
+    check(p.advance(100,1000,2000,true)==1100L)
+    check(p.advance(100,1000,10,false)==100L)
+    check(p.advance(100,1000,10,true)==100L)
+    check(p.nextBoundary(100,99)==100L)
+    check(p.nextBoundary(100,100)==100+p.DAY)
+    check(p.nextBoundary(100,100+p.DAY*3)==100+p.DAY*4)
+    println("PASS | 23 strict policy assertions")
+}

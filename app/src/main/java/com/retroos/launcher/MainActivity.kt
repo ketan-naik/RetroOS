@@ -32,7 +32,8 @@ import java.util.Locale
 import kotlin.math.ceil
 
 class MainActivity : Activity() {
-    private data class App(val label: String, val component: ComponentName) { val key get() = component.flattenToString(); val pkg get() = component.packageName }
+    private data class App(val label: String, val component: ComponentName, val user: android.os.UserHandle = android.os.Process.myUserHandle(), val serial: Long = -1L) { val key get() = component.flattenToString() + if(user == android.os.Process.myUserHandle()) "" else "@$serial"; val pkg get() = component.packageName }
+    private lateinit var commitment: CommitmentStore
     private lateinit var prefs: SharedPreferences
     private lateinit var palette: Palette
     private lateinit var body: LinearLayout
@@ -52,10 +53,10 @@ class MainActivity : Activity() {
     private var lastZen = false
     private val ticker = object : Runnable { override fun run() { if (!active) return; updateClock(); scheduleClockTick() } }
     private fun scheduleClockTick() { handler.removeCallbacks(ticker); if (active) handler.postDelayed(ticker, OfflineCore.clockRefreshDelay(System.currentTimeMillis(), zenRemaining())) }
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); prefs = RetroTheme.prefs(this); tools = LocalTools(this, prefs); migrate(); searchDraft = savedInstanceState?.getString("search", "") ?: ""; calcA = savedInstanceState?.getString("calcA", "") ?: ""; calcB = savedInstanceState?.getString("calcB", "") ?: ""; calcResult = savedInstanceState?.getString("calcResult", "Result: —") ?: "Result: —"; show(savedInstanceState?.getString("page") ?: "home") }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); prefs = RetroTheme.prefs(this); commitment = CommitmentStore(this) { bootId() }; tools = LocalTools(this, prefs); migrate(); searchDraft = savedInstanceState?.getString("search", "") ?: ""; calcA = savedInstanceState?.getString("calcA", "") ?: ""; calcB = savedInstanceState?.getString("calcB", "") ?: ""; calcResult = savedInstanceState?.getString("calcResult", "Result: —") ?: "Result: —"; show(savedInstanceState?.getString("page") ?: "home") }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("page", page); outState.putString("search", searchDraft); outState.putString("calcA",calcA); outState.putString("calcB",calcB); outState.putString("calcResult",calcResult); super.onSaveInstanceState(outState) }
     private fun migrate() { if (prefs.getInt("schema", 0) >= 2) return; val edit = prefs.edit().remove("zenWall").remove("zenEnd"); for (k in prefs.all.keys) if (k.startsWith("last_")) edit.remove(k); edit.putInt("schema",2).apply() }
-    override fun onResume() { super.onResume(); active = true; refreshApps(); show(page) }
+    override fun onResume() { super.onResume(); active = true; commitment.finishOnReturn(); refreshApps(); show(if(prefs.getBoolean("ultra",true)) "home" else page) }
     override fun onPause() { active = false; handler.removeCallbacks(ticker); tools.pause(); delayDialog?.dismiss(); super.onPause() }
     override fun onDestroy() { handler.removeCallbacksAndMessages(null); tools.pause(); super.onDestroy() }
     override fun onBackPressed() { if (page != "home") show("home") else if (zenRemaining() <= 0) super.onBackPressed() }
@@ -64,7 +65,17 @@ class MainActivity : Activity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
     private fun refreshApps() {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        apps = packageManager.queryIntentActivities(intent, 0).mapNotNull { r -> r.activityInfo?.let { a -> App(r.loadLabel(packageManager).toString(), ComponentName(a.packageName, a.name)) } }.filter { it.pkg != packageName }.distinctBy { it.key }.sortedBy { it.label.lowercase(Locale.ROOT) }
+        val primary = packageManager.queryIntentActivities(intent, 0).mapNotNull { r -> r.activityInfo?.let { a -> App(r.loadLabel(packageManager).toString(), ComponentName(a.packageName, a.name)) } }
+        val profiles = mutableListOf<App>()
+        try {
+            val launcher = getSystemService(android.content.pm.LauncherApps::class.java)
+            val users = getSystemService(android.os.UserManager::class.java)
+            if (launcher != null && users != null) for (user in launcher.profiles) {
+                if (user == android.os.Process.myUserHandle()) continue
+                try { profiles += launcher.getActivityList(null,user).map { a -> App(a.label.toString()+" (profile "+users.getSerialNumberForUser(user)+")",a.componentName,user,users.getSerialNumberForUser(user)) } } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+        apps = (primary+profiles).filter { it.pkg != packageName }.distinctBy { it.key }.sortedBy { it.label.lowercase(Locale.ROOT) }
     }
     private fun selected(key: String): Set<String> = prefs.getStringSet(key, emptySet())?.toSet() ?: emptySet()
     private fun toggle(key: String, value: String) { val items = selected(key).toMutableSet(); if (!items.add(value)) items.remove(value); val edit = prefs.edit().putStringSet(key, items); if (key == "distracting" && value !in items) for (prefix in listOf("day_","opens_","last_","lastElapsed_","lastBoot_")) edit.remove(prefix+value); edit.apply() }
@@ -76,7 +87,7 @@ class MainActivity : Activity() {
     }
     private fun text(parent: LinearLayout, s: String, size: Float = 14f): TextView = RetroTheme.label(this, palette, s, size).also { parent.addView(it) }
     private fun show(next: String) {
-        tools.pause(); page = next; palette = RetroTheme.get(this); lastZen = zenRemaining() > 0
+        tools.pause(); page = next; palette = if(prefs.getBoolean("ultra",true)) RetroTheme.palettes[2] else RetroTheme.get(this); lastZen = zenRemaining() > 0
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(palette.bg); setPadding(dp(14), dp(10), dp(14), dp(10)) }
         window.statusBarColor = palette.bg; window.navigationBarColor = palette.bg
         window.decorView.systemUiVisibility = if (android.graphics.Color.luminance(palette.bg) > .5f) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0
@@ -99,6 +110,7 @@ class MainActivity : Activity() {
     }
     private fun home() {
         text(body, SimpleDateFormat("EEEE, dd MMM yyyy", Locale.getDefault()).format(Date()).uppercase(Locale.getDefault()), 13f).gravity = Gravity.CENTER
+        if (prefs.getBoolean("ultra",true)) { ultraHome(); return }
         if (zenRemaining() > 0) { text(body, "Focus session active. Only allowed apps appear here. Other Android routes remain available."); row(body, "END FOCUS", "Cancel launcher-only session") { endFocus(); show("home") }; row(body,"PHONE / SYSTEM DIALER") { try { startActivity(Intent(Intent.ACTION_DIAL)) } catch (_: Exception) { toast("Use Android Phone for calls.") } } }
         val pins = selected("pins")
         val visible = apps.filter { (it.key in pins) && it.key !in selected("hidden") && (zenRemaining() <= 0 || it.pkg in selected("allowed")) }
@@ -113,9 +125,9 @@ class MainActivity : Activity() {
         row(body, "06  SETTINGS", "Themes, privacy and keyboard") { show("settings") }
     }
     private fun appRow(parent: LinearLayout, app: App) {
-        val restricted = app.pkg in selected("distracting")
+        val restricted = isStrictRestricted(app) || app.pkg in selected("distracting")
         val info = listOfNotNull(if (restricted) "Mindful access" else null, if (app.pkg in selected("allowed")) "Focus allowed" else null).joinToString(" · ").takeIf { it.isNotEmpty() }
-        row(parent, app.label, info) { open(app) }.setOnLongClickListener { manage(app); true }
+        row(parent, app.label, info) { dispatchApp(app) }.setOnLongClickListener { manage(app); true }
     }
     private fun drawer() {
         val search = EditText(this).apply { hint = "Search apps"; setTextColor(palette.fg); setHintTextColor(palette.fg); setSingleLine(true); background = RetroTheme.border(this@MainActivity, palette); setPadding(dp(12), dp(10), dp(12), dp(10)) }; body.addView(search)
@@ -124,6 +136,7 @@ class MainActivity : Activity() {
         search.addTextChangedListener(object : TextWatcher { override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {} ; override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { searchDraft = s.toString(); fill(searchDraft) }; override fun afterTextChanged(s: Editable?) {} }); search.setText(searchDraft); fill(searchDraft)
     }
     private fun manage(app: App) {
+        if (commitment.state().enabled) { AlertDialog.Builder(this).setTitle(app.label).setItems(arrayOf("Add to strict entertainment restrictions","Cancel")) { _,i -> if(i==0) { if(commitment.add(app.pkg)) toast("Restriction added") else toast("Cannot restrict protected app"); show(page) } }.show(); return }
         if (zenRemaining() > 0) { toast("End focus to edit app rules."); return }
         val items = arrayOf("${if (app.key in selected("pins")) "Unpin" else "Pin"} on home", "${if (app.key in selected("hidden")) "Unhide" else "Hide"} app", "${if (app.pkg in selected("distracting")) "Remove" else "Enable"} mindful access", "${if (app.pkg in selected("allowed")) "Remove from" else "Add to"} focus allowlist")
         AlertDialog.Builder(this).setTitle(app.label).setItems(items) { _, index -> when (index) { 0 -> toggle("pins", app.key); 1 -> toggle("hidden", app.key); 2 -> toggle("distracting", app.pkg); 3 -> toggle("allowed", app.pkg) }; show(page) }.setNegativeButton("Cancel", null).show()
@@ -136,7 +149,7 @@ class MainActivity : Activity() {
     private companion object { val processToken = java.util.UUID.randomUUID().toString() }
     private fun bootId() = bootToken
     private fun launch(app: App): Boolean = try {
-        startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+        if(app.user == android.os.Process.myUserHandle()) startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) else getSystemService(android.content.pm.LauncherApps::class.java)!!.startMainActivity(app.component,app.user,null,null); true
     } catch (_: Exception) { toast("Unable to open app."); refreshApps(); show(page); false }
     private fun localDay() = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(System.currentTimeMillis()))
     private fun countToday(app: App, day: String): Int = if (prefs.getString("day_${app.pkg}", "") == day) prefs.getInt("opens_${app.pkg}", 0).coerceAtLeast(0) else 0
@@ -260,17 +273,85 @@ class MainActivity : Activity() {
     private fun openSettings(action: String) { try { startActivity(Intent(action)) } catch (_: Exception) { toast("Settings unavailable on this device.") } }
     private fun settings() {
         text(body,"SETTINGS",24f)
+        row(body,"STRICT COMMITMENT","Shared entertainment wallet and 24-hour protection") { strictSettings() }
+        row(body,"Ultra Minimal: ${if(prefs.getBoolean("ultra",true)) "ON" else "OFF"}") { prefs.edit().putBoolean("ultra",!prefs.getBoolean("ultra",true)).apply(); show("home") }
+        row(body,"ANDROID SETTINGS / RECOVERY") { openSettings(Settings.ACTION_SETTINGS) }
         row(body,"SET DEFAULT HOME") { if (android.os.Build.VERSION.SDK_INT >= 29) { val roles = getSystemService(RoleManager::class.java); if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) try { startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_HOME),1) } catch (_: Exception) { openSettings(Settings.ACTION_HOME_SETTINGS) } else openSettings(Settings.ACTION_HOME_SETTINGS) } else openSettings(Settings.ACTION_HOME_SETTINGS) }
         row(body,"ENABLE RETRO KEYBOARD","Android requires manual approval") { openSettings(Settings.ACTION_INPUT_METHOD_SETTINGS) }
         row(body,"SELECT KEYBOARD") { (getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)?.showInputMethodPicker() }
         row(body,"THEME: ${palette.name}") { AlertDialog.Builder(this).setTitle("Theme").setItems(RetroTheme.palettes.map { it.name }.toTypedArray()) { _, i -> prefs.edit().putInt("theme",i).apply(); show(page) }.setNegativeButton("Cancel",null).show() }
-        if (zenRemaining() <= 0) { row(body,"DETOX RULES") { show("rules") }; row(body,"HIDDEN APPS") { val hidden = apps.filter { it.key in selected("hidden") }; if (hidden.isEmpty()) toast("No hidden apps.") else AlertDialog.Builder(this).setTitle("Tap to unhide").setItems(hidden.map{it.label}.toTypedArray()) { _,i -> toggle("hidden",hidden[i].key); show(page) }.show() } }
-        row(body,"ERASE LOCAL DATA", "Resets preferences, notes, launcher counters and focus") { AlertDialog.Builder(this).setTitle("Erase local data?").setMessage("This also disables RetroOS usage monitoring. Android's own usage history and permissions are separate.").setNegativeButton("Cancel",null).setPositiveButton("Erase") { _,_ -> prefs.edit().clear().commit(); tools.reset(); searchDraft=""; calcA=""; calcB=""; calcResult="Result: —"; show("home") }.show() }
+        if (zenRemaining() <= 0 && !commitment.state().enabled) { row(body,"DETOX RULES") { show("rules") }; row(body,"HIDDEN APPS") { val hidden = apps.filter { it.key in selected("hidden") }; if (hidden.isEmpty()) toast("No hidden apps.") else AlertDialog.Builder(this).setTitle("Tap to unhide").setItems(hidden.map{it.label}.toTypedArray()) { _,i -> toggle("hidden",hidden[i].key); show(page) }.show() } }
+        row(body,"ERASE LOCAL DATA", "Resets layout, notes and legacy counters; strict commitment is retained") { AlertDialog.Builder(this).setTitle("Erase local data?").setMessage("This also disables RetroOS usage monitoring. Android's own usage history and permissions are separate.").setNegativeButton("Cancel",null).setPositiveButton("Erase") { _,_ -> prefs.edit().clear().commit(); tools.reset(); searchDraft=""; calcA=""; calcB=""; calcResult="Result: —"; show("home") }.show() }
         text(body,"PRIVACY / No ads, network permission, analytics SDKs, keyboard logs or cloud storage. Usage monitoring is optional. Opening counts and cooldown timestamps are stored locally only when their respective rules are enabled for distracting apps.",13f)
         row(body,"ANDROID NOTIFICATION SETTINGS","Use Android to silence nonessential notifications") { try { startActivity(Intent("android.settings.NOTIFICATION_SETTINGS")) } catch (_: Exception) { openSettings(Settings.ACTION_SETTINGS) } }
         row(body,"ANDROID DO NOT DISTURB","Manage exceptions and schedules in Android") { openSettings("android.settings.ZEN_MODE_SETTINGS") }
-        text(body,"v1.0.1 / build candidate · focus and budgets are launcher-only",12f)
+        text(body,"v1.1.0 / candidate · strict rules apply to RetroOS launches only",12f)
     }
+
+    private fun isStrictRestricted(app: App): Boolean = StrictPolicy.restricted(app.pkg,commitment.extra())
+    private fun dispatchApp(app: App) {
+        if(!active || delayDialog?.isShowing == true) return
+        val s=commitment.state()
+        if(app.pkg in StrictPolicy.exempt) { launch(app); return }
+        if(s.enabled) { if(isStrictRestricted(app)) strictOpen(app) else launch(app); return }
+        open(app)
+    }
+    private fun systemIntent(intent: Intent) {
+        try { startActivity(intent) } catch (_: Exception) { toast("Unavailable. Use Android system apps.") }
+    }
+    private fun ultraHome() {
+        val s=commitment.state()
+        text(body,"ULTRA MINIMAL / "+if(s.enabled) "STRICT" else "UNRESTRICTED",13f)
+        val builtins=listOf("Phone" to Intent(Intent.ACTION_DIAL),"Messages" to Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING),"Camera" to Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),"Clock" to Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+        for((name,intent) in builtins) row(body,name) { systemIntent(intent) }
+        for(i in 0..3) {
+            val key=prefs.getString("slot_$i","")
+            val app=apps.firstOrNull { it.key==key }
+            row(body,app?.label ?: if(key.isNullOrEmpty()) "+ Add app" else "+ Replace unavailable app",if(app!=null && s.enabled && isStrictRestricted(app)) "Restricted / long press to edit" else "Slot ${i+1} · long press to edit") { if(app!=null) dispatchApp(app) else editSlot(i) }.setOnLongClickListener { editSlot(i); true }
+        }
+        if(s.enabled) text(body,"Reserved entertainment: ${s.spent/60000}/30 min · ${s.count}/5 sessions",12f)
+        if(s.cooldown>s.now && s.enabled) text(body,"Cooldown: ${ceil((s.cooldown-s.now)/60000.0).toInt()} min (refresh on return)",12f)
+        row(body,"ESSENTIAL / ALL APPS","Search all apps; entertainment rules still apply") { show("apps") }
+        row(body,"SETTINGS / RECOVERY") { show("settings") }
+    }
+    private fun editSlot(i: Int) {
+        refreshApps()
+        val current=apps.filter { a -> (0..3).none { j -> j!=i && prefs.getString("slot_$j","")==a.key } }
+        val names=arrayOf("Remove shortcut")+current.map { it.label }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Choose app for slot ${i+1}").setItems(names) { _,index -> val edit=prefs.edit(); if(index==0) edit.remove("slot_$i") else edit.putString("slot_$i",current[index-1].key); edit.apply(); show("home") }.setNegativeButton("Cancel",null).show()
+    }
+    private fun strictSettings() {
+        val s=commitment.state()
+        AlertDialog.Builder(this).setTitle("Strict Commitment")
+            .setMessage(if(s.enabled) "30 minutes shared · 15-minute cooldown after return · five sessions per day. Full requested duration reserved. Cannot end another app or observe all exits. No Guard installed. "+if(s.pending>=0) "Disable requested; ${ceil((s.pending-s.now).coerceAtLeast(0)/3600000.0).toInt()} hours remain." else "Weakening requires 24 hours." else "Strict commitment is off. Enable immediately.")
+            .setPositiveButton(if(s.enabled) if(s.pending>=0) "Cancel disable request" else "Request disable" else "Enable") { _,_ -> if(!s.enabled) commitment.enable() else if(s.pending>=0) commitment.cancelDisable() else commitment.requestDisable(); show("settings") }
+            .setNeutralButton("Add restricted app") { _,_ -> val list=apps.filter { it.pkg !in StrictPolicy.exempt }.distinctBy { it.pkg }; AlertDialog.Builder(this).setTitle("Add restriction").setItems(list.map { it.label }.toTypedArray()) { _,i -> commitment.add(list[i].pkg); show("settings") }.setNegativeButton("Cancel",null).show() }
+            .setNegativeButton("Close",null).show()
+    }
+    private fun strictOpen(app: App) {
+        val s=commitment.state()
+        if(!s.healthy || s.active || s.cooldown>s.now || s.count>=5 || StrictPolicy.remaining(StrictPolicy.BUDGET,s.spent)<StrictPolicy.MINUTE) { toast(if(s.cooldown>s.now) "Cooldown: ${ceil((s.cooldown-s.now)/60000.0).toInt()} min left" else "No entertainment session available."); return }
+        val choices=listOf(1,2,5,10,15).filter { it*StrictPolicy.MINUTE<=StrictPolicy.remaining(StrictPolicy.BUDGET,s.spent) }
+        var chosen=-1
+        val dialog=AlertDialog.Builder(this).setTitle("Open ${app.label} intentionally?")
+            .setSingleChoiceItems(choices.map { "$it min · reserve full time" }.toTypedArray(),-1) { _,i -> chosen=i }
+            .setNegativeButton("Return home",null).setPositiveButton("Wait",null).create()
+        dialog.show(); delayDialog=dialog
+        val btn=dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        btn.isEnabled=false
+        val end=SystemClock.elapsedRealtime()+StrictPolicy.delay(s.count)
+        val tick=object:Runnable { override fun run() { if(!active || !dialog.isShowing) return; val left=ceil((end-SystemClock.elapsedRealtime()).coerceAtLeast(0)/1000.0).toInt(); btn.text=if(left>0) "Wait ${left}s" else "Open"; btn.isEnabled=left==0 && chosen in choices.indices; handler.postDelayed(this,250) } }
+        dialog.setOnDismissListener { handler.removeCallbacks(tick); if(delayDialog===dialog) delayDialog=null }
+        handler.post(tick)
+        btn.setOnClickListener {
+            if(!active || !dialog.isShowing || SystemClock.elapsedRealtime()<end || chosen !in choices.indices) return@setOnClickListener
+            val before=commitment.reserve(choices[chosen]*StrictPolicy.MINUTE)
+            dialog.dismiss()
+            if(before==null) { toast("Session unavailable"); return@setOnClickListener }
+            if(!launch(app)) commitment.failedLaunch(before)
+        }
+    }
+
     private fun notes() { text(body,"NOTES",24f); val edit = EditText(this).apply { setText(prefs.getString("note","")); hint="Write a note…"; setTextColor(palette.fg); setHintTextColor(palette.fg); gravity=Gravity.TOP; minLines=7; background=RetroTheme.border(this@MainActivity,palette) }; body.addView(edit); watch(edit) { prefs.edit().putString("note",it).apply() }; text(body,"Autosaved on this device.",12f); row(body,"SAVE") { prefs.edit().putString("note",edit.text.toString()).apply(); toast("Saved locally") }; row(body,"CLEAR NOTE") { edit.setText(""); prefs.edit().remove("note").apply() } }
     private fun calc() { text(body,"CALCULATOR",24f); val a = EditText(this); val b = EditText(this); for (v in listOf(a,b)) { v.inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL or android.text.InputType.TYPE_NUMBER_FLAG_SIGNED; v.setTextColor(palette.fg); v.setHintTextColor(palette.fg); v.hint=if(v===a) "First number" else "Second number"; body.addView(v) }; a.setText(calcA); b.setText(calcB); watch(a) { calcA = it }; watch(b) { calcB = it }; val result=text(body,calcResult,24f); for (op in listOf("+","−","×","÷")) row(body,op) { val x=a.text.toString().toDoubleOrNull(); val y=b.text.toString().toDoubleOrNull(); result.text=if(x==null || y==null || (op=="÷" && y==0.0)) "Invalid input" else "Result: ${when(op){"+"->x+y;"−"->x-y;"×"->x*y;else->x/y}}"; calcResult = result.text.toString() } }
 }

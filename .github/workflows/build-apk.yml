@@ -48,6 +48,8 @@ jobs:
           python3 qa/run_mock_tests.py .
           python3 qa/run_keyboard_mock_tests.py .
           python3 qa/run_core_tests.py .
+          kotlinc app/src/main/java/com/retroos/launcher/StrictPolicy.kt qa/StrictPolicyTest.kt -include-runtime -d "$RUNNER_TEMP/strict.jar"
+          java -jar "$RUNNER_TEMP/strict.jar"
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - run: gradle --no-daemon :app:dependencies --configuration debugRuntimeClasspath > dependencies.txt
       - name: Verify signature and APK permissions
@@ -59,13 +61,13 @@ jobs:
           "$TOOLS/apksigner" verify --verbose "$APK"
           "$TOOLS/aapt" dump permissions "$APK" | tee permissions.txt
           python3 qa/check_apk_permissions.py permissions.txt
-          cp "$APK" RetroOS-v1.0.1-debug.apk
-          sha256sum RetroOS-v1.0.1-debug.apk > SHA256SUMS.txt
+          cp "$APK" RetroOS-v1.1.0-debug.apk
+          sha256sum RetroOS-v1.1.0-debug.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: RetroOS-v1.0.1-APK
+          name: RetroOS-v1.1.0-APK
           path: |
-            RetroOS-v1.0.1-debug.apk
+            RetroOS-v1.1.0-debug.apk
             permissions.txt
             SHA256SUMS.txt
             dependencies.txt
