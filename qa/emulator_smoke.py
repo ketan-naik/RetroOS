@@ -1,0 +1,165 @@
+"""Run only on a fresh disposable emulator. No real social apps/accounts.
+Synthetic fixtures mimic only package IDs to exercise built-in rules.
+Do not distribute fixtures; no user data, no actual login, no network."""
+from pathlib import Path
+import os, subprocess, tempfile, time, zipfile, re, xml.etree.ElementTree as ET
+
+root=Path(__file__).resolve().parent.parent
+out=root/'qa/emulator-evidence'
+out.mkdir(parents=True,exist_ok=True)
+report=out/'results.txt'
+def log(s):
+    print(s,flush=True)
+    with report.open('a') as f:f.write(s+'\n')
+def run(*args,check=True):
+    return subprocess.run([str(x) for x in args],capture_output=True,text=True,check=check)
+def adb(*args,check=True):
+    r=run('adb',*args,check=check)
+    return r.stdout+r.stderr
+def shell(*args):
+    return adb('shell',*args)
+def snapshot(name):
+    with (out/(name+'.png')).open('wb') as f:
+        subprocess.run(['adb','exec-out','screencap','-p'],stdout=f,check=True)
+def current():
+    s=shell('dumpsys','activity','activities')
+    lines=[l for l in s.splitlines() if 'topResumedActivity' in l or 'mResumedActivity' in l]
+    return '\n'.join(lines)
+def wait_top(pkg,timeout=15):
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        if re.search(r'\b'+re.escape(pkg)+r'/',current()):return
+        time.sleep(.4)
+    raise AssertionError('Expected foreground '+pkg+'; observed '+current())
+def launch(pkg,cls='.FixtureActivity'):
+    result=shell('am','start','-W','-n',pkg+'/'+cls)
+    assert 'Error:' not in result,result
+def dump():
+    shell('uiautomator','dump','/sdcard/retroqa.xml')
+    xml=shell('cat','/sdcard/retroqa.xml')
+    return ET.fromstring(xml)
+def find_text(name):
+    return next((n for n in dump().iter('node') if n.get('text')==name),None)
+def tap(name,long=False):
+    node=find_text(name)
+    if node is None:
+        shell('input','swipe','500','1600','500','550','300')
+        node=find_text(name)
+    assert node is not None,'Missing UI element: '+name
+    a,b,c,d=map(int,re.findall(r'\d+',node.get('bounds')))
+    x,y=str((a+c)//2),str((b+d)//2)
+    if long:shell('input','swipe',x,y,x,y,'800')
+    else:shell('input','tap',x,y)
+    time.sleep(.45)
+def check(name,fn):
+    fn()
+    log('PASS | '+name)
+def build_fixture(tmp,pkg,label):
+    folder=tmp/pkg; folder.mkdir()
+    sdk=Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
+    tools=sdk/'build-tools/35.0.0'; jar=sdk/'platforms/android-35/android.jar'
+    manifest=folder/'AndroidManifest.xml'
+    manifest.write_text(f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{pkg}"><uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/><application android:label="{label}" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false"><activity android:name=".FixtureActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>')
+    source=folder/'FixtureActivity.java'
+    source.write_text(f'package {pkg}; public class FixtureActivity extends android.app.Activity {{ @Override public void onCreate(android.os.Bundle b) {{ super.onCreate(b); android.widget.TextView t=new android.widget.TextView(this); t.setText("SYNTHETIC QA FIXTURE: {label}"); t.setTextSize(24); setContentView(t); }} }}')
+    classes=folder/'classes'; classes.mkdir()
+    dex=folder/'dex'; dex.mkdir()
+    run('javac','-source','8','-target','8','-classpath',jar,'-d',classes,source)
+    run(tools/'d8','--lib',jar,'--min-api','28','--output',dex,*classes.rglob('*.class'))
+    unsigned=folder/'unsigned.apk'; aligned=folder/'aligned.apk'; signed=folder/'fixture.apk'
+    run(tools/'aapt','package','-f','-M',manifest,'-I',jar,'-F',unsigned)
+    with zipfile.ZipFile(unsigned,'a') as z:z.write(dex/'classes.dex','classes.dex')
+    run(tools/'zipalign','-f','4',unsigned,aligned)
+    run(tools/'apksigner','sign','--ks',Path.home()/'.android/debug.keystore','--ks-pass','pass:android','--key-pass','pass:android','--out',signed,aligned)
+    return signed
+core='com.retroos.launcher'
+guard='com.retroos.guard'
+ig='com.instagram.android'
+wa='com.whatsapp'
+def main():
+    assert shell('getprop','ro.kernel.qemu').strip()=='1' or shell('getprop','ro.boot.qemu').strip()=='1','Refusing non-emulator device'
+    shell('wm','size','1080x2200')
+    shell('wm','density','320')
+    shell('input','keyevent','82')
+    with tempfile.TemporaryDirectory() as d:
+        tmp=Path(d)
+        instagram=build_fixture(tmp,ig,'QA Instagram')
+        whatsapp=build_fixture(tmp,wa,'QA WhatsApp')
+        for apk in [root/'app/build/outputs/apk/debug/app-debug.apk',root/'guard/build/outputs/apk/debug/guard-debug.apk',instagram,whatsapp]:
+            assert 'Success' in adb('install',str(apk))
+        log('PASS | Installed both actual APKs and two local synthetic fixtures')
+        result=shell('cmd','package','set-home-activity',core+'/.MainActivity')
+        assert 'Success' in result,result
+        launch(core,'.MainActivity');wait_top(core)
+        assert find_text('ULTRA MINIMAL / STRICT') is not None
+        snapshot('01-home')
+        log('PASS | Real Android home activity and strict home screen')
+        tap('+ Add app')
+        tap('QA Instagram')
+        assert find_text('QA Instagram') is not None
+        tap('QA Instagram',long=True)
+        tap('QA WhatsApp')
+        assert find_text('QA WhatsApp') is not None
+        snapshot('02-replaced-shortcut')
+        log('PASS | Custom slot immediately replaceable through real UI')
+        tap('QA WhatsApp')
+        wait_top(wa)
+        shell('input','keyevent','3');wait_top(core)
+        log('PASS | WhatsApp fixture launches without a delay')
+        tap('QA WhatsApp',long=True);tap('QA Instagram')
+        tap('QA Instagram')
+        assert find_text('Open QA Instagram intentionally?') is not None
+        snapshot('03-session-dialog')
+        tap('Return home')
+        wait_top(core)
+        log('PASS | Restricted app presents real intentional-access dialog; cancel stays home')
+        denied=adb('shell','content','call','--uri','content://com.retroos.launcher.guard','--method','observe','--arg',ig,check=False)
+        assert 'denial' in denied.lower() or 'securityexception' in denied.lower() or 'permission' in denied.lower(),denied
+        log('PASS | Untrusted shell caller denied access to Guard bridge')
+        # This grants the service only on the disposable emulator, never on a user phone.
+        shell('settings','put','secure','enabled_accessibility_services',guard+'/.GuardService')
+        shell('settings','put','secure','accessibility_enabled','1')
+        time.sleep(4)
+        launch(ig);wait_top(core)
+        snapshot('04-unauthorized-redirect')
+        log('PASS | Guard redirects unauthorized direct social-app launch')
+        tap('QA Instagram');tap('1 min · reserve full time')
+        # Wait for the first 15-second progressive delay.
+        time.sleep(16)
+        tap('Open');wait_top(ig)
+        snapshot('05-authorized-session')
+        log('PASS | Authorized session launches after progressive waiting period')
+        shell('input','keyevent','3');wait_top(core)
+        assert any('Cooldown:' in (n.get('text') or '') for n in dump().iter('node'))
+        log('PASS | Returning home starts shared cooldown')
+        launch(ig);wait_top(core)
+        log('PASS | Guard redirects direct reopen during cooldown')
+        assert 'Success' in adb('uninstall',ig)
+        assert 'Success' in adb('install',str(instagram))
+        launch(ig);wait_top(core)
+        log('PASS | Guard retains restriction after fixture uninstall/reinstall')
+        launch(wa);wait_top(wa)
+        log('PASS | Guard leaves WhatsApp fixture unrestricted')
+        shell('am','start','-a','android.settings.SETTINGS');wait_top('com.android.settings')
+        log('PASS | Android settings remains accessible with Guard enabled')
+        shell('settings','delete','secure','enabled_accessibility_services')
+        shell('settings','put','secure','accessibility_enabled','0')
+        time.sleep(2)
+        launch(ig);wait_top(ig)
+        log('PASS | Owner can disable Guard and restore ordinary app launch')
+        shell('input','keyevent','3');wait_top(core)
+        snapshot('06-final-home')
+        log('COMPLETE | Android emulator acceptance scenarios passed')
+try:
+    report.write_text('')
+    main()
+except Exception as e:
+    log('FAIL | '+repr(e))
+    try:snapshot('failure')
+    except Exception:pass
+    raise
+finally:
+    try:
+        (out/'activity.txt').write_text(shell('dumpsys','activity','activities'))
+        (out/'crash-log.txt').write_text(adb('logcat','-d','-b','crash'))
+    except Exception:pass
