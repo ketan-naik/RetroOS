@@ -1,21 +1,8 @@
-# RetroOS 1.0.0 — build candidate
+# RetroOS 2.0.0 — release candidate
 
-Native Kotlin Android launcher, keyboard, intentional access, focus, and offline utilities. This source is ready for an **initial Android build attempt**; it is not a signed production release or verified installable APK. Android compilation, UI/device validation and runtime privacy auditing are release gates. No Android SDK, Gradle or emulator is available in the delivery environment; SDK download could not resolve the host. No APK is included.
+Native Kotlin Android launcher, optional Guard companion, offline keyboard and tools. Current home design and commitment model: [DESIGN-V2.md](DESIGN-V2.md). The historical V1.0 description below is retained for legacy features; current V2.0 behavior and release requirements supersede it.
 
-## Fastest way to build the test APK (GitHub Actions)
-
-1. Create a **private, empty GitHub repository**. Extract this archive and upload the contents of the `RetroOS-v1.0.0` folder, not the outer folder. Include hidden `.github/workflows/build-apk.yml`. Git commands (from the extracted folder):
-   ```sh
-   git init
-   git add .
-   git commit -m "RetroOS 1.0 build candidate"
-   git branch -M main
-   git remote add origin YOUR_PRIVATE_REPOSITORY_URL
-   git push -u origin main
-   ```
-2. Open **Actions → Build RetroOS APK → Run workflow** (or let the push trigger it). GitHub Actions must be enabled, with quota and network access to build dependencies.
-3. A successful job uploads `RetroOS-v1.0.0-APK`. Download and extract the artifact to get `RetroOS-v1.0.0-debug.apk`, signature/permission evidence, dependencies, SHA-256 and lint report. A failure means no verified build; share the failing log. The workflow has not been executed here.
-4. This is a debug-signed APK for testing only. Debug keys may change between hosted runs, so upgrading may require uninstalling the previous version, which erases local data. For a stable installation, build a release with your own private keystore in Android Studio; keep the signing key private and backed up. Never commit a signing password or key to GitHub.
+GitHub Actions builds matching debug APKs, runs JVM regressions, lint and permission audits, and executes Android emulator acceptance and advanced security scenarios. The successful emulator workflow prepares unsigned release inputs. See [RELEASE.md](RELEASE.md) for local owner-controlled production signing. No release is automatically published. Debug keys may differ between runs.
 
 ## Build locally (Android Studio)
 

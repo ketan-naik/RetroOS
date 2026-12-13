@@ -44,16 +44,26 @@ def launch(pkg,cls='.FixtureActivity'):
     assert 'Error:' not in result,result
 def dump():
     last=''
-    for _ in range(3):
-        # Never read a previous screen when UIAutomator fails to produce a new dump.
-        shell('rm','-f','/sdcard/retroqa.xml')
-        last=adb('shell','uiautomator','dump','/sdcard/retroqa.xml',check=False)
-        xml=adb('shell','cat','/sdcard/retroqa.xml',check=False)
+    for _ in range(8):
+        # /sdcard's emulated-storage mount may be unavailable immediately after
+        # reboot. Use a unique shell-owned path so stale XML can never pass.
+        remote='/data/local/tmp/retroqa-'+str(time.monotonic_ns())+'.xml'
+        result=run('adb','shell','uiautomator','dump',remote,check=False)
+        last=result.stdout+result.stderr
         try:
-            tree=ET.fromstring(xml)
-            (out/'last-ui.xml').write_text(xml)
+            if result.returncode!=0:continue
+            content=run('adb','shell','cat',remote,check=False)
+            if content.returncode!=0:
+                last=content.stdout+content.stderr
+                continue
+            tree=ET.fromstring(content.stdout)
+            assert tree.tag=='hierarchy','Unexpected UI XML root'
+            (out/'last-ui.xml').write_text(content.stdout)
             return tree
-        except ET.ParseError:
+        except (ET.ParseError,AssertionError) as e:
+            last+=' | '+repr(e)
+        finally:
+            adb('shell','rm','-f',remote,check=False)
             time.sleep(.5)
     raise AssertionError('UIAutomator could not read current screen: '+last)
 def normalize(value):
@@ -419,10 +429,21 @@ def advanced(instagram):
     # The debug-only measurement captures local QA evidence, not app telemetry.
     # Record observations; do not impose hardware-independent performance thresholds.
     for pkg in [core,guard]:
-        (out/(pkg+'-memory.txt')).write_text(shell('dumpsys','meminfo',pkg))
-        (out/(pkg+'-frames.txt')).write_text(shell('dumpsys','gfxinfo',pkg))
-    (out/'cpu-snapshot.txt').write_text(shell('dumpsys','cpuinfo'))
-    (out/'battery-snapshot.txt').write_text(shell('dumpsys','battery'))
+        mem=shell('dumpsys','meminfo',pkg)
+        frames=shell('dumpsys','gfxinfo',pkg)
+        (out/(pkg+'-memory.txt')).write_text(mem)
+        (out/(pkg+'-frames.txt')).write_text(frames)
+        for line in (mem+'\n'+frames).splitlines():
+            if any(term in line for term in ('TOTAL PSS:','TOTAL RSS:','Total frames rendered:','Janky frames:','50th percentile:','95th percentile:','99th percentile:')):
+                log('METRIC | '+pkg+' | '+line.strip())
+    cpu=shell('dumpsys','cpuinfo')
+    battery=shell('dumpsys','battery')
+    (out/'cpu-snapshot.txt').write_text(cpu)
+    (out/'battery-snapshot.txt').write_text(battery)
+    for line in cpu.splitlines():
+        if core in line or guard in line:log('METRIC | CPU snapshot | '+line.strip())
+    for line in battery.splitlines():
+        if any(key in line for key in ('level:','temperature:','status:','AC powered:','USB powered:')):log('METRIC | Emulator battery state | '+line.strip())
     log('EVIDENCE | Captured emulator memory, frame, CPU and battery diagnostics')
     log('COMPLETE | Advanced security scenarios passed')
 

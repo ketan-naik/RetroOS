@@ -5,3 +5,8 @@ local.properties
 *.iml
 *.jks
 *.keystore
+
+*.p12
+*.pfx
+release-inputs/
+signed-v*/
